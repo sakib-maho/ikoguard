@@ -49,11 +49,12 @@ jobs:
       - name: Dependency vulnerability scan
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
       - name: Release build verification
-        run: |
-          go install github.com/goreleaser/goreleaser/v2@v2.20.6
-          "$(go env GOPATH)/bin/goreleaser" check
-          "$(go env GOPATH)/bin/goreleaser" release --snapshot --clean
-          (cd dist && shasum -a 256 -c checksums.txt)
+        uses: goreleaser/goreleaser-action@4c6ab561adb47e50c45ef534e2155934e91c40c1 # v7.2.0
+        with:
+          version: v2.20.6
+          args: release --snapshot --clean
+      - name: Verify release checksums
+        run: (cd dist && sha256sum -c checksums.txt)
       - name: Stop database fixtures
         if: always()
         run: docker compose down
