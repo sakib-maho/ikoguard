@@ -1,30 +1,63 @@
-// Package ikoguard compares ordered record streams without connecting to a database.
+// Package ikoguard compares ordered record streams from migration snapshots.
 package ikoguard
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"math/big"
+	"regexp"
 	"slices"
+	"time"
 )
 
-// ErrInvalidRecord indicates that a stream emitted a record with an empty key.
-var ErrInvalidRecord = errors.New("invalid record")
+var (
+	ErrInvalidRecord         = errors.New("invalid record")
+	ErrUnsortedStream        = errors.New("stream is not ordered by key")
+	ErrUnsupportedPrimaryKey = errors.New("unsupported primary key")
+	decimalPattern           = regexp.MustCompile(`^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$`)
+)
 
-// ErrUnsortedStream indicates that keys were not emitted in ascending order.
-var ErrUnsortedStream = errors.New("stream is not ordered by key")
+// ValueKind defines explicit comparison semantics for a mapped column.
+type ValueKind string
 
-// Record is one normalized row. Key must be non-empty and unique in each stream.
-// Values are compared positionally; callers are responsible for column mapping
-// and normalization before constructing a Record.
+const (
+	StringValue    ValueKind = "string"
+	DecimalValue   ValueKind = "decimal"
+	TimestampValue ValueKind = "timestamp"
+)
+
+// Value stores the textual representation returned by a database adapter.
+// Null is represented explicitly; Text is ignored when Null is true.
+type Value struct {
+	Kind ValueKind `json:"kind"`
+	Null bool      `json:"null,omitempty"`
+	Text string    `json:"text"`
+}
+
+// String creates a non-NULL string value.
+func String(text string) Value { return Value{Kind: StringValue, Text: text} }
+
+// Decimal creates a non-NULL exact decimal value.
+func Decimal(text string) Value { return Value{Kind: DecimalValue, Text: text} }
+
+// Timestamp creates a non-NULL timestamp value in RFC3339Nano form.
+func Timestamp(text string) Value { return Value{Kind: TimestampValue, Text: text} }
+
+// NullValue creates an explicit SQL NULL value for the given mapped kind.
+func NullValue(kind ValueKind) Value { return Value{Kind: kind, Null: true} }
+
+// Record is one normalized row. NumericKey selects signed arbitrary-precision
+// integer key ordering; otherwise keys use bytewise string ordering.
 type Record struct {
-	Key    string
-	Values []string
+	Key        string
+	NumericKey bool
+	Values     []Value
 }
 
 // Stream emits records in non-decreasing key order. Equal adjacent keys are
 // accepted so Compare can report duplicates. It must return
-// (zero, false, nil) at end of stream and must honor context cancellation.
+// (zero, false, nil) at end of stream and honor context cancellation.
 type Stream interface {
 	Next(context.Context) (Record, bool, error)
 }
@@ -35,7 +68,6 @@ type SliceStream struct {
 	index   int
 }
 
-// Next returns the next record from the slice.
 func (s *SliceStream) Next(ctx context.Context) (Record, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return Record{}, false, err
@@ -58,30 +90,78 @@ const (
 	Duplicate  FindingKind = "duplicate"
 )
 
-// Finding identifies a discrepant key. For Changed, source and target values
-// are included; other finding kinds leave them nil.
+// Finding identifies a discrepant key. Values are included for changed rows.
 type Finding struct {
-	Kind         FindingKind `json:"kind"`
-	Key          string      `json:"key"`
-	SourceValues []string    `json:"source_values,omitempty"`
-	TargetValues []string    `json:"target_values,omitempty"`
+	Kind           FindingKind `json:"kind"`
+	Key            string      `json:"key"`
+	Side           string      `json:"side,omitempty"`
+	DuplicateCount int64       `json:"duplicate_count,omitempty"`
+	SourceValues   []Value     `json:"source_values,omitempty"`
+	TargetValues   []Value     `json:"target_values,omitempty"`
 }
 
-// Report contains all discrepancies found by Compare.
+// FindingCounts preserve exact totals even when findings are capped.
+type FindingCounts struct {
+	Missing    int64 `json:"missing"`
+	Unexpected int64 `json:"unexpected"`
+	Changed    int64 `json:"changed"`
+	Duplicate  int64 `json:"duplicate"`
+	Total      int64 `json:"total"`
+}
+
+// Report contains a bounded sample of findings and accurate totals.
 type Report struct {
-	Findings []Finding `json:"findings"`
+	Findings  []Finding     `json:"findings"`
+	Counts    FindingCounts `json:"counts"`
+	Truncated bool          `json:"truncated"`
 }
 
 // Equal reports whether both streams contain exactly the same unique records.
-func (r Report) Equal() bool { return len(r.Findings) == 0 }
+func (r Report) Equal() bool { return r.Counts.Total == 0 }
+
+// CompareOptions controls report retention. Zero uses DefaultMaxFindings.
+type CompareOptions struct{ MaxFindings int }
+
+const DefaultMaxFindings = 1000
+
+type comparator struct {
+	report *Report
+	max    int
+}
+
+func (c comparator) add(f Finding) {
+	switch f.Kind {
+	case Missing:
+		c.report.Counts.Missing++
+	case Unexpected:
+		c.report.Counts.Unexpected++
+	case Changed:
+		c.report.Counts.Changed++
+	case Duplicate:
+		if f.DuplicateCount <= 0 {
+			f.DuplicateCount = 1
+		}
+		c.report.Counts.Duplicate += f.DuplicateCount
+	}
+	c.report.Counts.Total++
+	if f.Kind == Duplicate {
+		c.report.Counts.Total += f.DuplicateCount - 1
+	}
+	if len(c.report.Findings) < c.max {
+		c.report.Findings = append(c.report.Findings, f)
+	} else {
+		c.report.Truncated = true
+	}
+}
 
 type cursor struct {
-	stream  Stream
-	name    string
-	prev    string
-	started bool
-	item    Record
-	has     bool
+	stream      Stream
+	name        string
+	prevKey     string
+	prevNumeric bool
+	started     bool
+	item        Record
+	has         bool
 }
 
 func (c *cursor) advance(ctx context.Context) error {
@@ -96,23 +176,50 @@ func (c *cursor) advance(ctx context.Context) error {
 	if item.Key == "" {
 		return fmt.Errorf("%w: %s stream has an empty key", ErrInvalidRecord, c.name)
 	}
-	if c.started && item.Key < c.prev {
-		return fmt.Errorf("%w: %s key %q follows %q", ErrUnsortedStream, c.name, item.Key, c.prev)
+	if err := validateValues(item.Values); err != nil {
+		return fmt.Errorf("%w: %s key %q: %v", ErrInvalidRecord, c.name, item.Key, err)
 	}
-	c.started, c.prev, c.item = true, item.Key, item
+	if item.NumericKey {
+		if _, ok := new(big.Int).SetString(item.Key, 10); !ok {
+			return fmt.Errorf("%w: %s key %q is not an integer", ErrInvalidRecord, c.name, item.Key)
+		}
+	}
+	if c.started {
+		if c.prevNumeric != item.NumericKey {
+			return fmt.Errorf("%w: key type changed in %s stream", ErrInvalidRecord, c.name)
+		}
+		order, err := compareKeys(Record{Key: c.prevKey, NumericKey: c.prevNumeric}, item)
+		if err != nil {
+			return err
+		}
+		if order > 0 {
+			return fmt.Errorf("%w: %s key %q follows %q", ErrUnsortedStream, c.name, item.Key, c.prevKey)
+		}
+	}
+	c.started, c.prevKey, c.prevNumeric, c.item = true, item.Key, item.NumericKey, item
 	return nil
 }
 
-// Compare performs a merge comparison over two strictly ordered streams.
-// It retains only the current record from each input, plus the returned findings.
-// Duplicate keys produce one finding per duplicated key and are excluded from
-// ordinary missing, unexpected, and changed classification.
+// Compare compares two streams and retains at most DefaultMaxFindings samples.
 func Compare(ctx context.Context, source, target Stream) (Report, error) {
+	return CompareWithOptions(ctx, source, target, CompareOptions{})
+}
+
+// CompareWithOptions performs an ordered merge and counts all discrepancies.
+// Duplicate keys are reported and excluded from ordinary row classification.
+func CompareWithOptions(ctx context.Context, source, target Stream, options CompareOptions) (Report, error) {
 	if ctx == nil {
-		return Report{}, fmt.Errorf("context must not be nil")
+		return Report{}, errors.New("context must not be nil")
 	}
 	if source == nil || target == nil {
-		return Report{}, fmt.Errorf("source and target streams must not be nil")
+		return Report{}, errors.New("source and target streams must not be nil")
+	}
+	max := options.MaxFindings
+	if max == 0 {
+		max = DefaultMaxFindings
+	}
+	if max < 0 {
+		return Report{}, errors.New("maximum findings must not be negative")
 	}
 	s, t := cursor{stream: source, name: "source"}, cursor{stream: target, name: "target"}
 	if err := s.advance(ctx); err != nil {
@@ -122,74 +229,177 @@ func Compare(ctx context.Context, source, target Stream) (Report, error) {
 		return Report{}, err
 	}
 	var report Report
+	add := comparator{report: &report, max: max}
 	for s.has || t.has {
 		if err := ctx.Err(); err != nil {
 			return Report{}, err
 		}
+		if s.has && t.has && s.item.NumericKey != t.item.NumericKey {
+			return Report{}, fmt.Errorf("%w: source and target key types differ", ErrInvalidRecord)
+		}
 		switch {
-		case s.has && t.has && s.item.Key == t.item.Key:
+		case s.has && t.has && sameKey(s.item, t.item):
 			key := s.item.Key
-			sourceValues := slices.Clone(s.item.Values)
-			targetValues := slices.Clone(t.item.Values)
-			sourceDuplicate, err := skipKey(ctx, &s, key)
+			sourceValues, targetValues := slices.Clone(s.item.Values), slices.Clone(t.item.Values)
+			sourceDuplicate, err := skipKey(ctx, &s, s.item)
 			if err != nil {
 				return Report{}, err
 			}
-			targetDuplicate, err := skipKey(ctx, &t, key)
+			targetDuplicate, err := skipKey(ctx, &t, t.item)
 			if err != nil {
 				return Report{}, err
 			}
-			if sourceDuplicate {
-				report.Findings = append(report.Findings, Finding{Kind: Duplicate, Key: key})
+			if sourceDuplicate > 0 {
+				add.add(Finding{Kind: Duplicate, Key: key, Side: "source", DuplicateCount: sourceDuplicate})
 			}
-			if targetDuplicate {
-				report.Findings = append(report.Findings, Finding{Kind: Duplicate, Key: key})
+			if targetDuplicate > 0 {
+				add.add(Finding{Kind: Duplicate, Key: key, Side: "target", DuplicateCount: targetDuplicate})
 			}
-			if !sourceDuplicate && !targetDuplicate {
-				if !valuesEqual(sourceValues, targetValues) {
-					report.Findings = append(report.Findings, Finding{Kind: Changed, Key: key, SourceValues: sourceValues, TargetValues: targetValues})
-				}
+			if sourceDuplicate == 0 && targetDuplicate == 0 && !valuesEqual(sourceValues, targetValues) {
+				add.add(Finding{Kind: Changed, Key: key, SourceValues: sourceValues, TargetValues: targetValues})
 			}
-		case s.has && (!t.has || s.item.Key < t.item.Key):
-			key := s.item.Key
-			duplicate, err := skipKey(ctx, &s, key)
+		case s.has && (!t.has || keyLess(s.item, t.item)):
+			item := s.item
+			dup, err := skipKey(ctx, &s, item)
 			if err != nil {
 				return Report{}, err
 			}
-			if duplicate {
-				report.Findings = append(report.Findings, Finding{Kind: Duplicate, Key: key})
+			if dup > 0 {
+				add.add(Finding{Kind: Duplicate, Key: item.Key, Side: "source", DuplicateCount: dup})
 			} else {
-				report.Findings = append(report.Findings, Finding{Kind: Missing, Key: key})
+				add.add(Finding{Kind: Missing, Key: item.Key})
 			}
 		case t.has:
-			key := t.item.Key
-			duplicate, err := skipKey(ctx, &t, key)
+			item := t.item
+			dup, err := skipKey(ctx, &t, item)
 			if err != nil {
 				return Report{}, err
 			}
-			if duplicate {
-				report.Findings = append(report.Findings, Finding{Kind: Duplicate, Key: key})
+			if dup > 0 {
+				add.add(Finding{Kind: Duplicate, Key: item.Key, Side: "target", DuplicateCount: dup})
 			} else {
-				report.Findings = append(report.Findings, Finding{Kind: Unexpected, Key: key})
+				add.add(Finding{Kind: Unexpected, Key: item.Key})
 			}
 		}
 	}
 	return report, nil
 }
 
-func skipKey(ctx context.Context, c *cursor, key string) (bool, error) {
+func skipKey(ctx context.Context, c *cursor, first Record) (int64, error) {
 	if err := c.advance(ctx); err != nil {
-		return false, err
+		return 0, err
 	}
-	duplicate := false
-	for c.has && c.item.Key == key {
-		duplicate = true
+	var duplicate int64
+	for c.has && sameKey(c.item, first) {
+		duplicate++
 		if err := c.advance(ctx); err != nil {
-			return false, err
+			return 0, err
 		}
 	}
 	return duplicate, nil
 }
 
-// valuesEqual is kept small and explicit so normalized values compare exactly.
-func valuesEqual(a, b []string) bool { return slices.Equal(a, b) }
+func sameKey(a, b Record) bool {
+	if a.NumericKey != b.NumericKey {
+		return false
+	}
+	order, err := compareKeys(a, b)
+	return err == nil && order == 0
+}
+
+func keyLess(a, b Record) bool { order, err := compareKeys(a, b); return err == nil && order < 0 }
+
+func compareKeys(a, b Record) (int, error) {
+	if a.NumericKey != b.NumericKey {
+		return 0, errors.New("key type mismatch")
+	}
+	if !a.NumericKey {
+		if a.Key < b.Key {
+			return -1, nil
+		}
+		if a.Key > b.Key {
+			return 1, nil
+		}
+		return 0, nil
+	}
+	ai, ok := new(big.Int).SetString(a.Key, 10)
+	if !ok {
+		return 0, fmt.Errorf("%w: invalid numeric key", ErrInvalidRecord)
+	}
+	bi, ok := new(big.Int).SetString(b.Key, 10)
+	if !ok {
+		return 0, fmt.Errorf("%w: invalid numeric key", ErrInvalidRecord)
+	}
+	return ai.Cmp(bi), nil
+}
+
+func validateValues(values []Value) error {
+	for _, value := range values {
+		if value.Kind != StringValue && value.Kind != DecimalValue && value.Kind != TimestampValue {
+			return fmt.Errorf("unsupported value kind %q", value.Kind)
+		}
+		if value.Null {
+			continue
+		}
+		if value.Kind == DecimalValue {
+			if _, err := decimalRat(value.Text); err != nil {
+				return err
+			}
+		}
+		if value.Kind == TimestampValue {
+			if _, err := parseCanonicalTimestamp(value.Text); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func valuesEqual(a, b []Value) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Kind != b[i].Kind || a[i].Null != b[i].Null {
+			return false
+		}
+		if a[i].Null {
+			continue
+		}
+		if a[i].Kind == DecimalValue {
+			ar, _ := decimalRat(a[i].Text)
+			br, _ := decimalRat(b[i].Text)
+			if ar.Cmp(br) != 0 {
+				return false
+			}
+		} else if a[i].Kind == TimestampValue {
+			at, _ := parseCanonicalTimestamp(a[i].Text)
+			bt, _ := parseCanonicalTimestamp(b[i].Text)
+			if !at.Equal(bt) {
+				return false
+			}
+		} else if a[i].Text != b[i].Text {
+			return false
+		}
+	}
+	return true
+}
+
+func decimalRat(text string) (*big.Rat, error) {
+	if !decimalPattern.MatchString(text) {
+		return nil, fmt.Errorf("invalid decimal %q", text)
+	}
+	r, ok := new(big.Rat).SetString(text)
+	if !ok {
+		return nil, fmt.Errorf("invalid decimal %q", text)
+	}
+	return r, nil
+}
+
+func parseCanonicalTimestamp(text string) (time.Time, error) {
+	t, err := time.Parse(time.RFC3339Nano, text)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("timestamp must be canonical RFC3339Nano: %w", err)
+	}
+	return t, nil
+}

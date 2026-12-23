@@ -17,10 +17,20 @@ gofmt -w .
 go vet ./...
 go test ./...
 go test -race ./...
-golangci-lint run
+golangci-lint run # v2.16.0
 ```
 
-The GitHub Actions workflow runs formatting checks, vet, unit tests, race detection, and golangci-lint. Keep both README files accurate when behavior or limitations change.
+Run the real database tests with Docker Compose:
+
+```sh
+docker compose up -d --wait
+IKOGUARD_MYSQL_DSN='root:ikoguard-test-only@tcp(127.0.0.1:33066)/legacy' \
+IKOGUARD_POSTGRES_DSN='postgres://ikoguard:ikoguard-test-only@127.0.0.1:55432/modern?sslmode=disable' \
+go test -count=1 -run 'TestDatabaseIntegration' ./...
+docker compose down
+```
+
+The Compose fixtures contain synthetic data and use temporary filesystems. The GitHub Actions workflow runs formatting checks, vet, unit tests, race detection, lint, and real database integration tests. Keep both README files accurate when behavior or limitations change.
 
 ## Design expectations
 

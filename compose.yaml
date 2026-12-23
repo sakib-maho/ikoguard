@@ -1,0 +1,34 @@
+services:
+  mysql:
+    image: mysql:8.4.6
+    environment:
+      MYSQL_ROOT_PASSWORD: ikoguard-test-only
+    ports:
+      - "127.0.0.1:33066:3306"
+    volumes:
+      - ./testdata/mysql:/docker-entrypoint-initdb.d:ro
+    tmpfs:
+      - /var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-pikoguard-test-only"]
+      interval: 2s
+      timeout: 2s
+      retries: 60
+
+  postgres:
+    image: postgres:17.6-alpine
+    environment:
+      POSTGRES_USER: ikoguard
+      POSTGRES_PASSWORD: ikoguard-test-only
+      POSTGRES_DB: modern
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - ./testdata/postgres:/docker-entrypoint-initdb.d:ro
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ikoguard -d modern"]
+      interval: 2s
+      timeout: 2s
+      retries: 60

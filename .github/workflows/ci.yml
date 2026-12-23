@@ -27,4 +27,14 @@ jobs:
       - name: Static analysis
         uses: golangci/golangci-lint-action@v8
         with:
-          version: latest
+          version: v2.16.0
+      - name: Start database fixtures
+        run: docker compose up -d --wait
+      - name: Database integration tests
+        env:
+          IKOGUARD_MYSQL_DSN: root:ikoguard-test-only@tcp(127.0.0.1:33066)/legacy
+          IKOGUARD_POSTGRES_DSN: postgres://ikoguard:ikoguard-test-only@127.0.0.1:55432/modern?sslmode=disable
+        run: go test -count=1 -run 'TestDatabaseIntegration' ./...
+      - name: Stop database fixtures
+        if: always()
+        run: docker compose down

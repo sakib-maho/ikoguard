@@ -1,31 +1,54 @@
 # Architecture
 
-## Phase 1 boundary
+## Scope
 
-The package `github.com/sakib-maho/ikoguard` provides a comparison engine over caller-supplied ordered streams. It has no database drivers, SQL construction, CLI, configuration format, or migration execution path.
+IkoGuard verifies source and target data; it does not execute migrations or repair data. Phase 2 supports MySQL and PostgreSQL through `database/sql`, plus caller-supplied `Stream` implementations.
 
 ## Data flow
 
 ```text
-source Stream ─┐
-               ├─ Compare(ctx) ── Report
-target Stream ─┘
+MySQL rows ── read-only repeatable-read tx ── numeric ordered Stream ─┐
+                                                                    ├─ CompareWithOptions ─ Report
+PostgreSQL rows ─ read-only repeatable-read tx ─ numeric ordered Stream ┘
 ```
 
-`Stream.Next` returns one `Record`, an end-of-stream flag, and an error. Keys must be non-empty and ordered ascending; adjacent equal keys are allowed so duplicates can be detected. `Compare` performs a merge walk, validates monotonic ordering, checks record values positionally, and emits findings. Duplicate keys are reported and excluded from ordinary missing/unexpected/changed classification for that key. Errors and cancellation stop comparison and return no partial report.
+Each adapter selects the primary key and explicitly mapped columns only. It converts database values into `Value` cells, preserving SQL NULL. The comparison engine performs a merge walk over both ordered streams. It keeps one current row from each stream and a capped sample of findings; counters continue through the entire input.
 
-## Memory and complexity
+## Key and mapping rules
 
-For `n` source and `m` target records, the merge walk takes O(n + m) comparisons and keeps O(1) current records, excluding record payload size. The returned report uses O(k) memory for `k` findings. The slice adapter itself retains its caller-provided data and is intended for small examples and tests.
+- Database mappings require exactly one integer primary key column per table. The adapter verifies the mapping against database primary-key metadata. Key text is parsed as an arbitrary-precision integer and compared numerically, not lexically.
+- Source and target schemas, tables, primary key columns, mapped columns, and each mapped column's kind are explicit.
+- Identifier segments must match a restricted ASCII identifier grammar and are quoted with backticks for MySQL or double quotes for PostgreSQL. No unvalidated identifier is interpolated into SQL. No data value is interpolated; the adapter query contains only identifiers.
+- Mapped values have one of three explicit kinds: string, decimal, or timestamp. Both sides of a mapping use the same kind.
+- Strings compare exactly as returned after UTF-8 decoding. No trimming, case folding, collation comparison, or Unicode normalization is applied. MySQL connections are configured for `utf8mb4`.
+- NULL equals NULL for the same mapped kind and differs from every non-NULL value.
+- Decimal values are accepted in ordinary base-ten notation and parsed as exact `big.Rat` values. No binary floating point is used; exponent notation is rejected.
+- Timestamp values are parsed and compared as instants. Offset-bearing timestamp text retains its stated offset. Timezone-less text is interpreted in the configured per-side IANA location, UTC by default. MySQL `TIMESTAMP` output uses the server session timezone, which the adapter does not change; configure the matching location or ensure the server session is UTC.
 
-## Comparison semantics
+## Transactions, timeouts, and cleanup
 
-Keys are opaque strings and are ordered using Go string bytewise lexical comparison. Callers must choose a canonical key representation that has the same ordering on both sides. Values are normalized strings and compared exactly by position. No collation, null semantics, decimal arithmetic, timezone conversion, or schema mapping is inferred.
+Each database connection is pinged with a configurable timeout (10 seconds by default), then opened in a read-only `REPEATABLE READ` transaction. Queries use the caller's context. Rows, transactions, and database handles are closed on success, stream error, or cancellation. The MySQL driver sends `START TRANSACTION READ ONLY`; pgx opens a read-only transaction. The adapter emits no DML and does not log DSNs or row values. Errors intentionally omit driver-provided details that could expose connection strings or data.
 
-## Future extension points
+## Memory and reporting
 
-Database adapters can implement `Stream` and normalize rows into `Record`. Such adapters must define their snapshot behavior and remain read-only. Explicit schema mappings, exact typed values, business-rule evaluation, bounded report sinks, and controlled concurrency require separate designs and documented semantics before implementation. The core should remain independent of database packages.
+The merge engine uses O(1) current-record state, excluding the size of the current row payload. It retains at most `MaxFindings` finding entries (1,000 by default). `FindingCounts` records all missing rows, unexpected rows, changed row pairs, and extra duplicate occurrences after the first per key group and per side. `Truncated` indicates omitted finding entries, not omitted counts. The database drivers and database servers can have their own buffering behavior; IkoGuard does not claim a strict process-wide byte ceiling.
 
-## Snapshot limitation
+## Duplicate semantics
 
-The engine cannot align independent database snapshots. Comparing streams from changing databases can produce a mixed-time view; callers must provide aligned snapshots or quiescent data when the use case requires a consistent cross-database result.
+For a key occurring multiple times on one stream, IkoGuard emits one duplicate finding for that key and side. `DuplicateCount` records the number of occurrences beyond the first. That key is not also classified as missing, unexpected, or changed. Primary key constraints normally make duplicates impossible in the supported database tables, but custom streams can contain them.
+
+## Snapshot consistency
+
+Each database transaction has a stable local snapshot under repeatable read. The source and target transactions begin independently; there is no distributed snapshot or cross-database timestamp coordination. A changing source and target may therefore represent different points in time. Callers must arrange compatible snapshots or quiescence before a cutover verification that requires a consistent cross-database view.
+
+## Dependencies
+
+Database access uses `database/sql`, `github.com/go-sql-driver/mysql` v1.10.2, and pgx's `stdlib` adapter from `github.com/jackc/pgx/v5` v5.7.6. The module targets Go 1.24 because the selected MySQL driver requires Go 1.24. The database drivers are pinned in `go.mod` and checksummed in `go.sum`.
+
+## Fixtures and tests
+
+`compose.yaml` starts isolated MySQL 8.4.6 and PostgreSQL 17.6 fixtures with synthetic Japanese customer, subscription, and payment data. Their data directories are tmpfs-backed. Unit tests exercise duplicates, numeric ordering, exact decimals, NULLs, timestamps, cancellation, report caps, and 100,000 generated rows. Integration tests exercise mapped table pairs, changed/missing/unexpected rows, Japanese text, monetary differences, timestamp offsets, connection failures, and cancellation.
+
+## Not implemented
+
+There is no CLI, business-rule language, composite or nonnumeric key support, exact typed support for types beyond string/decimal/timestamp, distributed snapshot coordination, repair functionality, dashboard, or release pipeline.
