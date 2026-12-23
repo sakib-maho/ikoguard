@@ -1,0 +1,33 @@
+version: 1
+connection_timeout: 5s
+max_findings: 20
+source:
+  dialect: mysql
+  dsn_env: IKOGUARD_MYSQL_DSN
+  timezone: UTC
+target:
+  dialect: postgresql
+  dsn_env: IKOGUARD_POSTGRES_DSN
+  timezone: UTC
+mappings:
+  - name: customers
+    source: {schema: legacy, table: customer_delta, key: customer_id}
+    target: {schema: modern, table: customer_delta, key: id}
+    columns:
+      - {source: full_name, target: display_name, type: string}
+  - name: payments
+    source: {schema: legacy, table: payment_delta, key: payment_id}
+    target: {schema: modern, table: payment_delta, key: id}
+    columns:
+      - {source: amount, target: total, type: decimal}
+rules:
+  - name: customer_count
+    type: record_count
+    mapping: customers
+    expected_count: 3
+  - name: payment_total
+    type: monetary_total
+    mapping: payments
+    source_column: amount
+    target_column: total
+    expected_total: "0.10000000"

@@ -1,0 +1,56 @@
+version: 1
+connection_timeout: 5s
+max_findings: 100
+source:
+  dialect: mysql
+  dsn_env: IKOGUARD_MYSQL_DSN
+  timezone: UTC
+target:
+  dialect: postgresql
+  dsn_env: IKOGUARD_POSTGRES_DSN
+  timezone: UTC
+mappings:
+  - name: customers
+    source: {schema: legacy, table: customers, key: customer_id}
+    target: {schema: modern, table: customers, key: id}
+    columns:
+      - {source: full_name, target: display_name, type: string}
+      - {source: state, target: status, type: string}
+      - {source: note, target: remark, type: string}
+  - name: subscriptions
+    source: {schema: legacy, table: subscriptions, key: subscription_id}
+    target: {schema: modern, table: subscriptions, key: id}
+    columns:
+      - {source: customer_id, target: account_id, type: string}
+      - {source: plan_code, target: product_code, type: string}
+      - {source: monthly_fee, target: monthly_amount, type: decimal}
+      - {source: started_at, target: begins_at, type: timestamp}
+      - {source: canceled_at, target: ends_at, type: timestamp}
+  - name: payments
+    source: {schema: legacy, table: payments, key: payment_id}
+    target: {schema: modern, table: payments, key: id}
+    columns:
+      - {source: customer_id, target: account_id, type: string}
+      - {source: amount, target: total, type: decimal}
+      - {source: currency, target: currency_code, type: string}
+      - {source: paid_at, target: occurred_at, type: timestamp}
+      - {source: memo, target: description, type: string}
+rules:
+  - name: customer_count
+    type: record_count
+    mapping: customers
+    expected_count: 3
+  - name: subscription_count
+    type: record_count
+    mapping: subscriptions
+    expected_count: 2
+  - name: payment_count
+    type: record_count
+    mapping: payments
+    expected_count: 2
+  - name: payment_total
+    type: monetary_total
+    mapping: payments
+    source_column: amount
+    target_column: total
+    expected_total: "9007199254740993.10010000"

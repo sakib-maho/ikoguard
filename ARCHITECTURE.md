@@ -2,7 +2,7 @@
 
 ## Scope
 
-IkoGuard verifies source and target data; it does not execute migrations or repair data. Phase 2 supports MySQL and PostgreSQL through `database/sql`, plus caller-supplied `Stream` implementations.
+IkoGuard verifies source and target data; it does not execute migrations or repair data. It supports MySQL and PostgreSQL through `database/sql`, caller-supplied `Stream` implementations, and a CLI with strict YAML configuration.
 
 ## Data flow
 
@@ -10,6 +10,11 @@ IkoGuard verifies source and target data; it does not execute migrations or repa
 MySQL rows ── read-only repeatable-read tx ── numeric ordered Stream ─┐
                                                                     ├─ CompareWithOptions ─ Report
 PostgreSQL rows ─ read-only repeatable-read tx ─ numeric ordered Stream ┘
+                                │
+                         aggregate wrappers
+                    counts + exact decimal totals
+                                │
+                    versioned redacted report
 ```
 
 Each adapter selects the primary key and explicitly mapped columns only. It converts database values into `Value` cells, preserving SQL NULL. The comparison engine performs a merge walk over both ordered streams. It keeps one current row from each stream and a capped sample of findings; counters continue through the entire input.
@@ -33,6 +38,10 @@ Each database connection is pinged with a configurable timeout (10 seconds by de
 
 The merge engine uses O(1) current-record state, excluding the size of the current row payload. It retains at most `MaxFindings` finding entries (1,000 by default). `FindingCounts` records all missing rows, unexpected rows, changed row pairs, and extra duplicate occurrences after the first per key group and per side. `Truncated` indicates omitted finding entries, not omitted counts. The database drivers and database servers can have their own buffering behavior; IkoGuard does not claim a strict process-wide byte ceiling.
 
+The CLI (`cmd/ikoguard`) provides `init`, `validate --config`, `verify --config`, and `version`. YAML decoding rejects unknown fields and extra documents. Credentials are resolved only from explicitly named environment variables at verification time. A verification plan names multiple mappings and may define record-count rules or exact monetary-total rules. Aggregate wrappers observe the same ordered stream records consumed by the comparison engine. Encountering NULL in a configured monetary aggregate makes the run incomplete.
+
+Reports use the versioned JSON schema `ikoguard.report/v1` or a text summary. They omit keys, row values, DSNs, and monetary totals. Report files are created exclusively with mode 0600. Exit code 0 means every mapping and rule completed and passed; 1 means completed with at least one discrepancy; 2 means configuration or execution failed or verification was incomplete. A capped finding sample does not affect aggregate counts or success status.
+
 ## Duplicate semantics
 
 For a key occurring multiple times on one stream, IkoGuard emits one duplicate finding for that key and side. `DuplicateCount` records the number of occurrences beyond the first. That key is not also classified as missing, unexpected, or changed. Primary key constraints normally make duplicates impossible in the supported database tables, but custom streams can contain them.
@@ -43,7 +52,7 @@ Each database transaction has a stable local snapshot under repeatable read. The
 
 ## Dependencies
 
-Database access uses `database/sql`, `github.com/go-sql-driver/mysql` v1.10.2, and pgx's `stdlib` adapter from `github.com/jackc/pgx/v5` v5.7.6. The module targets Go 1.24 because the selected MySQL driver requires Go 1.24. The database drivers are pinned in `go.mod` and checksummed in `go.sum`.
+Database access uses `database/sql`, `github.com/go-sql-driver/mysql` v1.10.2, and pgx's `stdlib` adapter from `github.com/jackc/pgx/v5` v5.9.2. The module targets Go 1.25 as required by the selected pgx release. Dependencies are pinned in `go.mod` and checksummed in `go.sum`; CI uses Go 1.27.5 for current standard-library security fixes.
 
 ## Fixtures and tests
 
@@ -51,4 +60,4 @@ Database access uses `database/sql`, `github.com/go-sql-driver/mysql` v1.10.2, a
 
 ## Not implemented
 
-There is no CLI, business-rule language, composite or nonnumeric key support, exact typed support for types beyond string/decimal/timestamp, distributed snapshot coordination, repair functionality, dashboard, or release pipeline.
+There is no composite or nonnumeric key support, exact typed support for types beyond string/decimal/timestamp, distributed snapshot coordination, repair functionality, dashboard, or release pipeline. Record-count and monetary-total rules are the current business rule types; arbitrary predicates and relationship rules are not implemented.

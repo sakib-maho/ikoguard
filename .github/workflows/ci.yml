@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: '1.27.5'
           cache: true
       - name: Format check
         run: test -z "$(gofmt -l .)"
@@ -35,6 +35,13 @@ jobs:
           IKOGUARD_MYSQL_DSN: root:ikoguard-test-only@tcp(127.0.0.1:33066)/legacy
           IKOGUARD_POSTGRES_DSN: postgres://ikoguard:ikoguard-test-only@127.0.0.1:55432/modern?sslmode=disable
         run: go test -count=1 -run 'TestDatabaseIntegration' ./...
+      - name: CLI end-to-end fixtures
+        env:
+          IKOGUARD_MYSQL_DSN: root:ikoguard-test-only@tcp(127.0.0.1:33066)/legacy
+          IKOGUARD_POSTGRES_DSN: postgres://ikoguard:ikoguard-test-only@127.0.0.1:55432/modern?sslmode=disable
+        run: go test -count=1 -run 'TestCLIIntegrationExamples' ./cmd/ikoguard
+      - name: Dependency vulnerability scan
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
       - name: Stop database fixtures
         if: always()
         run: docker compose down

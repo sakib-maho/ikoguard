@@ -62,8 +62,18 @@ func CompareDatabases(ctx context.Context, config DatabaseConfig, options Compar
 	if options.MaxFindings < 0 {
 		return Report{}, errors.New("maximum findings must not be negative")
 	}
-	if err := validateDatabaseConfig(config); err != nil {
+	source, target, err := openDatabasePair(ctx, config)
+	if err != nil {
 		return Report{}, err
+	}
+	defer func() { err = errors.Join(err, source.close()) }()
+	defer func() { err = errors.Join(err, target.close()) }()
+	return CompareWithOptions(ctx, source, target, options)
+}
+
+func openDatabasePair(ctx context.Context, config DatabaseConfig) (source, target *databaseStream, err error) {
+	if err := validateDatabaseConfig(config); err != nil {
+		return nil, nil, err
 	}
 	if config.ConnectTimeout <= 0 {
 		config.ConnectTimeout = 10 * time.Second
@@ -76,20 +86,29 @@ func CompareDatabases(ctx context.Context, config DatabaseConfig, options Compar
 	}
 	sourceLocation, _ := time.LoadLocation(config.SourceTimezone)
 	targetLocation, _ := time.LoadLocation(config.TargetTimezone)
-	source, err := openDatabaseStream(ctx, config.SourceDialect, config.SourceDSN, config.Mapping.SourceSchema, config.Mapping.SourceTable, config.Mapping.SourceKey, mappedNames(config.Mapping.Columns, true), config.Mapping.Columns, sourceLocation, config.ConnectTimeout)
+	source, err = openDatabaseStream(ctx, config.SourceDialect, config.SourceDSN, config.Mapping.SourceSchema, config.Mapping.SourceTable, config.Mapping.SourceKey, mappedNames(config.Mapping.Columns, true), config.Mapping.Columns, sourceLocation, config.ConnectTimeout)
 	if err != nil {
-		return Report{}, err
+		return nil, nil, err
 	}
-	defer func() { err = errors.Join(err, source.close()) }()
-	target, err := openDatabaseStream(ctx, config.TargetDialect, config.TargetDSN, config.Mapping.TargetSchema, config.Mapping.TargetTable, config.Mapping.TargetKey, mappedNames(config.Mapping.Columns, false), config.Mapping.Columns, targetLocation, config.ConnectTimeout)
+	target, err = openDatabaseStream(ctx, config.TargetDialect, config.TargetDSN, config.Mapping.TargetSchema, config.Mapping.TargetTable, config.Mapping.TargetKey, mappedNames(config.Mapping.Columns, false), config.Mapping.Columns, targetLocation, config.ConnectTimeout)
 	if err != nil {
-		return Report{}, errors.Join(err, source.close())
+		return nil, nil, errors.Join(err, source.close())
 	}
-	defer func() { err = errors.Join(err, target.close()) }()
-	return CompareWithOptions(ctx, source, target, options)
+	return source, target, nil
 }
 
 func validateDatabaseConfig(config DatabaseConfig) error {
+	if strings.TrimSpace(config.SourceDSN) == "" || strings.TrimSpace(config.TargetDSN) == "" {
+		return errors.New("source and target DSNs are required")
+	}
+	return validateDatabaseMapping(config)
+}
+
+// ValidateDatabaseMapping validates non-secret mapping settings without
+// requiring resolved database credentials.
+func ValidateDatabaseMapping(config DatabaseConfig) error { return validateDatabaseMapping(config) }
+
+func validateDatabaseMapping(config DatabaseConfig) error {
 	if config.ConnectTimeout < 0 {
 		return errors.New("connection timeout must not be negative")
 	}
@@ -98,9 +117,6 @@ func validateDatabaseConfig(config DatabaseConfig) error {
 	}
 	if config.TargetDialect != MySQL && config.TargetDialect != PostgreSQL {
 		return errors.New("target dialect must be mysql or postgresql")
-	}
-	if strings.TrimSpace(config.SourceDSN) == "" || strings.TrimSpace(config.TargetDSN) == "" {
-		return errors.New("source and target DSNs are required")
 	}
 	m := config.Mapping
 	for _, name := range []string{m.SourceTable, m.SourceKey, m.TargetTable, m.TargetKey} {

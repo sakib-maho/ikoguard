@@ -10,7 +10,7 @@ Thanks for considering a contribution. IkoGuard is an early-stage verification t
 
 ## Local checks
 
-Use the Go version declared by `go.mod` or a compatible newer toolchain:
+Use Go 1.27.5 (the CI toolchain) or a compatible newer toolchain:
 
 ```sh
 gofmt -w .
@@ -31,6 +31,8 @@ docker compose down
 ```
 
 The Compose fixtures contain synthetic data and use temporary filesystems. The GitHub Actions workflow runs formatting checks, vet, unit tests, race detection, lint, and real database integration tests. Keep both README files accurate when behavior or limitations change.
+
+The CI workflow also runs CLI success/failure examples and a pinned `govulncheck` scan (`go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...`).
 
 ## Design expectations
 

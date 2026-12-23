@@ -3,7 +3,7 @@
 **Verify your data before migrating with confidence.**<br>
 システム移行前のデータ整合性を検証するオープンソースツール。
 
-IkoGuard is an open-source Go project for independently checking whether data in a migration satisfies technical and business consistency requirements. Phase 2 adds read-only MySQL and PostgreSQL adapters to the ordered-stream comparison engine. It verifies data and never executes migrations or repairs.
+IkoGuard is an open-source Go project for independently checking whether migrated data satisfies technical and business consistency requirements. It grew from practical legacy modernization, database migration, payment integrity, and production reliability work in Japan. It verifies data and never executes migrations or repairs.
 
 ## Why IkoGuard
 
@@ -28,9 +28,9 @@ The intended users are engineers and teams responsible for database migrations, 
 - Opens read-only repeatable-read transactions and honors connection timeouts and context cancellation.
 - Uses constant input-side working memory and retains at most 1,000 findings by default while reporting exact discrepancy counts.
 
-Not implemented yet: business-rule definitions, JSON/CLI reports, configurable concurrency, or a user-facing CI command. Repository CI runs tests against the synthetic MySQL/PostgreSQL fixtures.
+The Phase 3 CLI supports strict YAML validation, multiple table mappings, record-count rules, exact monetary-total rules, human-readable or versioned JSON reports, and safe output files. It exits 0 only after complete consistent verification, 1 after a complete verification finds an inconsistency, and 2 on configuration or execution failure. Reports redact row keys, row values, DSNs, and monetary totals. Repository CI exercises the CLI against synthetic MySQL/PostgreSQL fixtures.
 
-## Install and use (library)
+## Install and use
 
 The module is not published yet. Clone the repository and run the tests:
 
@@ -49,6 +49,27 @@ IKOGUARD_POSTGRES_DSN='postgres://ikoguard:ikoguard-test-only@127.0.0.1:55432/mo
 go test -count=1 -run 'TestDatabaseIntegration' ./...
 docker compose down
 ```
+
+Build or run the CLI from the repository:
+
+```sh
+go run ./cmd/ikoguard version
+go run ./cmd/ikoguard init --config migration.yaml
+go run ./cmd/ikoguard validate --config examples/migration.yaml
+```
+
+The reproducible success and failure examples use the Compose fixtures. Start them with `docker compose up -d --wait`, then run:
+
+```sh
+export IKOGUARD_MYSQL_DSN='root:ikoguard-test-only@tcp(127.0.0.1:33066)/legacy'
+export IKOGUARD_POSTGRES_DSN='postgres://ikoguard:ikoguard-test-only@127.0.0.1:55432/modern?sslmode=disable'
+go run ./cmd/ikoguard verify --config examples/migration.yaml --format json
+go run ./cmd/ikoguard verify --config examples/migration-failing.yaml
+```
+
+The first command exits 0. The second exits 1 because fixture records and a payment total differ. Both show no row contents or monetary totals. Exit 2 indicates invalid configuration, connection errors, cancellation, or other incomplete execution. `--output report.json` creates a new file with mode 0600 and refuses to overwrite an existing path. Keep real credentials outside YAML and source control; `dsn_env` names the environment variable holding each full driver DSN.
+
+Configuration uses `version: 1`, `source`, `target`, `mappings`, and optional `rules`. Each mapping names source and target schema/table/key plus an explicit list of columns and comparison types (`string`, `decimal`, or `timestamp`). Rules use `type: record_count` with `expected_count`, or `type: monetary_total` with source/target decimal column names and `expected_total`. Unknown YAML fields and extra documents are rejected. See [examples/migration.yaml](examples/migration.yaml) for a complete config.
 
 Compose uses synthetic fixtures and temporary container filesystems. The credentials above are only for local tests.
 
@@ -87,7 +108,7 @@ The comparator sees only the records provided by its streams. It cannot create o
 
 The engine retains one current record from each stream and at most the configured finding sample. Counters continue over the full input. Duplicate counts represent extra occurrences beyond the first within a key group. Duplicates are supported at the stream boundary, although primary-key constraints normally prevent them in database tables.
 
-The adapters select only mapped fields inside read-only repeatable-read transactions. Identifiers are restricted to simple ASCII SQL identifiers and quoted per dialect after validation. Database errors do not include DSNs or row contents. Decimal comparison accepts ordinary base-ten notation, uses exact rational arithmetic, and rejects exponent notation. Timestamp columns must be mapped explicitly; timezone-less values use the configured side-specific IANA timezone (UTC by default). MySQL `TIMESTAMP` text depends on the server session timezone, which IkoGuard does not change. Initial database support requires one single-column integer primary key per table; the adapter verifies it against database metadata. Composite and textual keys are not supported.
+The adapters select only mapped fields inside read-only repeatable-read transactions. Identifiers are restricted to simple ASCII SQL identifiers and quoted per dialect after validation. Database errors do not include DSNs or row contents. Decimal comparison and monetary aggregation accept ordinary base-ten notation, use exact rational arithmetic, and reject exponent notation. A NULL in a monetary aggregate makes verification incomplete because a total cannot be established. Timestamp columns must be mapped explicitly; timezone-less values use the configured side-specific IANA timezone (UTC by default). MySQL `TIMESTAMP` text depends on the server session timezone, which IkoGuard does not change. Initial database support requires one single-column integer primary key per table; the adapter verifies it against database metadata. Composite and textual keys are not supported. Database snapshots are independent; arrange aligned snapshots or quiescence externally before treating a cross-database result as a consistent point-in-time verification.
 
 ## Contributing
 
