@@ -78,18 +78,26 @@ func loadConfig(path string) (configFile, error) {
 	if len(data) > maxConfigBytes {
 		return configFile{}, errors.New("config file exceeds 1 MiB limit")
 	}
+	return parseConfig(data)
+}
+
+func parseConfig(data []byte) (configFile, error) {
+	if len(data) > maxConfigBytes {
+		return configFile{}, errors.New("config file exceeds 1 MiB limit")
+	}
 	decoder := yaml.NewDecoder(bytesReader(data))
 	decoder.KnownFields(true)
 	var config configFile
 	if err := decoder.Decode(&config); err != nil {
-		return configFile{}, fmt.Errorf("decode YAML config: %w", err)
+		// Parser messages can quote malformed scalars, including accidental DSNs.
+		return configFile{}, errors.New("decode YAML config failed; check syntax and field names")
 	}
 	var extra any
 	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
 		if err == nil {
 			return configFile{}, errors.New("config must contain exactly one YAML document")
 		}
-		return configFile{}, fmt.Errorf("decode trailing YAML document: %w", err)
+		return configFile{}, errors.New("decode trailing YAML document failed")
 	}
 	if err := validateConfig(config); err != nil {
 		return configFile{}, err

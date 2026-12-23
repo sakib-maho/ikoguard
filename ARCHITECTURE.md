@@ -36,7 +36,7 @@ Each database connection is pinged with a configurable timeout (10 seconds by de
 
 ## Memory and reporting
 
-The merge engine uses O(1) current-record state, excluding the size of the current row payload. It retains at most `MaxFindings` finding entries (1,000 by default). `FindingCounts` records all missing rows, unexpected rows, changed row pairs, and extra duplicate occurrences after the first per key group and per side. `Truncated` indicates omitted finding entries, not omitted counts. The database drivers and database servers can have their own buffering behavior; IkoGuard does not claim a strict process-wide byte ceiling.
+The merge engine uses O(1) current-record state, excluding the size of the current row payload. It retains at most `MaxFindings` finding entries per mapping (1,000 by default). `FindingCounts` records all missing rows, unexpected rows, changed row pairs, and extra duplicate occurrences after the first per key group and per side. A multi-mapping report may therefore retain up to `mapping count × MaxFindings` findings; each finding can retain mapped values whose size depends on database content. Drivers and database servers can have their own buffering behavior, so this is not a strict process-wide byte ceiling. Mappings run sequentially, while each mapping has one active read-only transaction per database. Integer keys are parsed once per stream advance and cached in the comparator cursor to avoid repeated arbitrary-precision parsing.
 
 The CLI (`cmd/ikoguard`) provides `init`, `validate --config`, `verify --config`, and `version`. YAML decoding rejects unknown fields and extra documents. Credentials are resolved only from explicitly named environment variables at verification time. A verification plan names multiple mappings and may define record-count rules or exact monetary-total rules. Aggregate wrappers observe the same ordered stream records consumed by the comparison engine. Encountering NULL in a configured monetary aggregate makes the run incomplete.
 
@@ -48,7 +48,7 @@ For a key occurring multiple times on one stream, IkoGuard emits one duplicate f
 
 ## Snapshot consistency
 
-Each database transaction has a stable local snapshot under repeatable read. The source and target transactions begin independently; there is no distributed snapshot or cross-database timestamp coordination. A changing source and target may therefore represent different points in time. Callers must arrange compatible snapshots or quiescence before a cutover verification that requires a consistent cross-database view.
+Each table mapping opens fresh source and target transactions. Within one mapping, each database transaction has a stable local snapshot under repeatable read, but the source and target transactions begin independently; there is no distributed snapshot or cross-database timestamp coordination. Each subsequent table mapping opens new transactions too, so even tables in the same database can be observed at different local snapshot times. A changing source and target may therefore represent different points in time both across sides and across mappings. Callers must arrange compatible snapshots or quiescence that spans every mapped table before treating a multi-table verification as one consistent cutover view. On MySQL, repeatable-read stability requires transactional tables (for example, InnoDB); nontransactional engines do not honor transaction snapshots. PostgreSQL uses MVCC for ordinary table reads.
 
 ## Dependencies
 
@@ -56,8 +56,10 @@ Database access uses `database/sql`, `github.com/go-sql-driver/mysql` v1.10.2, a
 
 ## Fixtures and tests
 
-`compose.yaml` starts isolated MySQL 8.4.6 and PostgreSQL 17.6 fixtures with synthetic Japanese customer, subscription, and payment data. Their data directories are tmpfs-backed. Unit tests exercise duplicates, numeric ordering, exact decimals, NULLs, timestamps, cancellation, report caps, and 100,000 generated rows. Integration tests exercise mapped table pairs, changed/missing/unexpected rows, Japanese text, monetary differences, timestamp offsets, connection failures, and cancellation.
+`compose.yaml` starts isolated MySQL 8.4.6 and PostgreSQL 17.6 fixtures with synthetic Japanese customer, subscription, and payment data. Their data directories are tmpfs-backed. Unit tests exercise duplicates, numeric ordering, exact decimals, NULLs, timestamps, cancellation, report caps, and 100,000 generated rows. Native Go fuzz targets cover identical-stream invariants, numeric-key ordering, decimal equality, and YAML parsing. Integration tests exercise mapped table pairs, changed/missing/unexpected rows, Japanese text, monetary differences, timestamp offsets, connection failures, and cancellation. Three synthetic benchmarks compare one million generated records per side with equal, sparse, and dense discrepancies; measured results and commands are in the README.
+
+GoReleaser v2 builds Linux, macOS, and Windows archives for amd64 and arm64 and emits SHA-256 checksums. CI validates the config and builds snapshots only. Snapshot builds do not publish artifacts; see `RELEASING.md`.
 
 ## Not implemented
 
-There is no composite or nonnumeric key support, exact typed support for types beyond string/decimal/timestamp, distributed snapshot coordination, repair functionality, dashboard, or release pipeline. Record-count and monetary-total rules are the current business rule types; arbitrary predicates and relationship rules are not implemented.
+There is no composite or nonnumeric key support, exact typed support for types beyond string/decimal/timestamp, distributed snapshot coordination, repair functionality, dashboard, or public release pipeline. Record-count and monetary-total rules are the current business rule types; arbitrary predicates and relationship rules are not implemented. No runtime test matrix for every packaged OS/architecture is claimed.

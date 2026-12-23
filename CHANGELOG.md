@@ -1,0 +1,22 @@
+# Changelog
+
+## Unreleased — Phase 4 readiness
+
+- Hardened configuration parse errors and comparison validation errors so malformed YAML, keys, and invalid values are not copied into CLI errors.
+- Cached parsed integer keys during ordered comparisons; added property-oriented native Go fuzz targets and one-million-record-per-side benchmarks.
+- Documented per-table transaction boundaries, snapshot alignment, transactional storage requirements, least-privilege database grants, and verified TLS DSNs.
+- Added GoReleaser v2 cross-platform archives and SHA-256 checksums, snapshot build instructions, and release verification in CI. No tag or binary was published.
+- On an Apple M3 / macOS 27.2 synthetic run of one million records per side, equal/sparse/dense cases took 283.2/261.3/280.3 ms at about 19.5 MiB peak RSS; see README for reproduction and caveats.
+
+## Phase 3 — CLI and business verification
+
+- Added `init`, `validate`, `verify`, and `version`, strict YAML configuration, record-count and exact monetary-total rules, redacted text/JSON reports, and success/inconsistency/failure exit statuses.
+- Added reproducible successful and intentionally failing MySQL/PostgreSQL fixture examples.
+
+## Phase 2 — Database integration
+
+- Added read-only MySQL/PostgreSQL adapters, explicit mappings, streaming comparison, decimal/timestamp/NULL handling, and Compose fixtures.
+
+## Phase 1 — Foundation
+
+- Added the Go module, ordered synthetic stream comparison, discrepancy counts, tests, CI, and project documentation.

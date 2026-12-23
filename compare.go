@@ -53,6 +53,7 @@ type Record struct {
 	Key        string
 	NumericKey bool
 	Values     []Value
+	numericKey *big.Int
 }
 
 // Stream emits records in non-decreasing key order. Equal adjacent keys are
@@ -155,13 +156,12 @@ func (c comparator) add(f Finding) {
 }
 
 type cursor struct {
-	stream      Stream
-	name        string
-	prevKey     string
-	prevNumeric bool
-	started     bool
-	item        Record
-	has         bool
+	stream  Stream
+	name    string
+	prev    Record
+	started bool
+	item    Record
+	has     bool
 }
 
 func (c *cursor) advance(ctx context.Context) error {
@@ -177,26 +177,28 @@ func (c *cursor) advance(ctx context.Context) error {
 		return fmt.Errorf("%w: %s stream has an empty key", ErrInvalidRecord, c.name)
 	}
 	if err := validateValues(item.Values); err != nil {
-		return fmt.Errorf("%w: %s key %q: %v", ErrInvalidRecord, c.name, item.Key, err)
+		return fmt.Errorf("%w: %s stream contains an invalid value", ErrInvalidRecord, c.name)
 	}
 	if item.NumericKey {
-		if _, ok := new(big.Int).SetString(item.Key, 10); !ok {
-			return fmt.Errorf("%w: %s key %q is not an integer", ErrInvalidRecord, c.name, item.Key)
+		var ok bool
+		item.numericKey, ok = new(big.Int).SetString(item.Key, 10)
+		if !ok {
+			return fmt.Errorf("%w: %s stream contains a non-integer key", ErrInvalidRecord, c.name)
 		}
 	}
 	if c.started {
-		if c.prevNumeric != item.NumericKey {
+		if c.prev.NumericKey != item.NumericKey {
 			return fmt.Errorf("%w: key type changed in %s stream", ErrInvalidRecord, c.name)
 		}
-		order, err := compareKeys(Record{Key: c.prevKey, NumericKey: c.prevNumeric}, item)
+		order, err := compareKeys(c.prev, item)
 		if err != nil {
 			return err
 		}
 		if order > 0 {
-			return fmt.Errorf("%w: %s key %q follows %q", ErrUnsortedStream, c.name, item.Key, c.prevKey)
+			return fmt.Errorf("%w: %s stream is out of order", ErrUnsortedStream, c.name)
 		}
 	}
-	c.started, c.prevKey, c.prevNumeric, c.item = true, item.Key, item.NumericKey, item
+	c.started, c.prev, c.item = true, item, item
 	return nil
 }
 
@@ -322,12 +324,23 @@ func compareKeys(a, b Record) (int, error) {
 		}
 		return 0, nil
 	}
-	ai, ok := new(big.Int).SetString(a.Key, 10)
-	if !ok {
-		return 0, fmt.Errorf("%w: invalid numeric key", ErrInvalidRecord)
+	ai := a.numericKey
+	if ai == nil {
+		var ok bool
+		ai, ok = new(big.Int).SetString(a.Key, 10)
+		if !ok {
+			return 0, fmt.Errorf("%w: invalid numeric key", ErrInvalidRecord)
+		}
 	}
-	bi, ok := new(big.Int).SetString(b.Key, 10)
-	if !ok {
+	bi := b.numericKey
+	if bi == nil {
+		var ok bool
+		bi, ok = new(big.Int).SetString(b.Key, 10)
+		if !ok {
+			return 0, fmt.Errorf("%w: invalid numeric key", ErrInvalidRecord)
+		}
+	}
+	if ai == nil || bi == nil {
 		return 0, fmt.Errorf("%w: invalid numeric key", ErrInvalidRecord)
 	}
 	return ai.Cmp(bi), nil
@@ -387,11 +400,11 @@ func valuesEqual(a, b []Value) bool {
 
 func decimalRat(text string) (*big.Rat, error) {
 	if !decimalPattern.MatchString(text) {
-		return nil, fmt.Errorf("invalid decimal %q", text)
+		return nil, errors.New("invalid decimal")
 	}
 	r, ok := new(big.Rat).SetString(text)
 	if !ok {
-		return nil, fmt.Errorf("invalid decimal %q", text)
+		return nil, errors.New("invalid decimal")
 	}
 	return r, nil
 }
@@ -399,7 +412,7 @@ func decimalRat(text string) (*big.Rat, error) {
 func parseCanonicalTimestamp(text string) (time.Time, error) {
 	t, err := time.Parse(time.RFC3339Nano, text)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("timestamp must be canonical RFC3339Nano: %w", err)
+		return time.Time{}, errors.New("timestamp must be canonical RFC3339Nano")
 	}
 	return t, nil
 }

@@ -22,6 +22,12 @@ jobs:
         run: go vet ./...
       - name: Unit tests
         run: go test ./...
+      - name: Fuzz smoke tests
+        run: |
+          go test -run '^$' -fuzz '^FuzzCompareIdenticalNumericRecords$' -fuzztime 5s .
+          go test -run '^$' -fuzz '^FuzzNumericKeyComparison$' -fuzztime 5s .
+          go test -run '^$' -fuzz '^FuzzDecimalComparison$' -fuzztime 5s .
+          go test -run '^$' -fuzz '^FuzzParseConfig$' -fuzztime 5s ./cmd/ikoguard
       - name: Race detection
         run: go test -race ./...
       - name: Static analysis
@@ -42,6 +48,12 @@ jobs:
         run: go test -count=1 -run 'TestCLIIntegrationExamples' ./cmd/ikoguard
       - name: Dependency vulnerability scan
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+      - name: Release build verification
+        run: |
+          go install github.com/goreleaser/goreleaser/v2@v2.20.6
+          "$(go env GOPATH)/bin/goreleaser" check
+          "$(go env GOPATH)/bin/goreleaser" release --snapshot --clean
+          (cd dist && shasum -a 256 -c checksums.txt)
       - name: Stop database fixtures
         if: always()
         run: docker compose down

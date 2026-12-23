@@ -55,6 +55,33 @@ func TestLoadConfigRejectsMissingCountAndUnsafeEnvironmentName(t *testing.T) {
 	}
 }
 
+func TestMalformedYAMLErrorDoesNotRevealScalarContent(t *testing.T) {
+	secret := "IKOGUARD_MALFORMED_SECRET_DSN_7f91"
+	_, err := parseConfig([]byte("version: 1\nsource: [\"" + secret))
+	if err == nil {
+		t.Fatal("parseConfig accepted malformed YAML")
+	}
+	if strings.Contains(err.Error(), secret) {
+		t.Fatalf("config error disclosed malformed scalar: %q", err)
+	}
+}
+
+func FuzzParseConfig(f *testing.F) {
+	valid, err := os.ReadFile("../../examples/migration.yaml")
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Add(valid)
+	f.Add([]byte("version: 1\nsource: [\"IKOGUARD_FUZZ_SECRET"))
+	f.Add([]byte("version: 1\nunknown: value\n"))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if len(data) > 4096 {
+			t.Skip()
+		}
+		_, _ = parseConfig(data)
+	})
+}
+
 func TestVerificationPlanRequiresCredentialsOnlyForVerify(t *testing.T) {
 	config, err := loadConfig("../../examples/migration.yaml")
 	if err != nil {

@@ -50,12 +50,14 @@ go test -count=1 -run 'TestDatabaseIntegration' ./...
 docker compose down
 ```
 
-Build or run the CLI from the repository:
+Build the CLI from the repository:
 
 ```sh
-go run ./cmd/ikoguard version
-go run ./cmd/ikoguard init --config migration.yaml
-go run ./cmd/ikoguard validate --config examples/migration.yaml
+mkdir -p bin
+go build -o ./bin/ikoguard ./cmd/ikoguard
+./bin/ikoguard version
+./bin/ikoguard init --config migration.yaml
+./bin/ikoguard validate --config examples/migration.yaml
 ```
 
 The reproducible success and failure examples use the Compose fixtures. Start them with `docker compose up -d --wait`, then run:
@@ -63,11 +65,73 @@ The reproducible success and failure examples use the Compose fixtures. Start th
 ```sh
 export IKOGUARD_MYSQL_DSN='root:ikoguard-test-only@tcp(127.0.0.1:33066)/legacy'
 export IKOGUARD_POSTGRES_DSN='postgres://ikoguard:ikoguard-test-only@127.0.0.1:55432/modern?sslmode=disable'
-go run ./cmd/ikoguard verify --config examples/migration.yaml --format json
-go run ./cmd/ikoguard verify --config examples/migration-failing.yaml
+./bin/ikoguard verify --config examples/migration.yaml --format json
+printf 'successful example exit: %s\n' "$?" # 0
+./bin/ikoguard verify --config examples/migration-failing.yaml
+printf 'failing example exit: %s\n' "$?" # 1
 ```
 
 The first command exits 0. The second exits 1 because fixture records and a payment total differ. Both show no row contents or monetary totals. Exit 2 indicates invalid configuration, connection errors, cancellation, or other incomplete execution. `--output report.json` creates a new file with mode 0600 and refuses to overwrite an existing path. Keep real credentials outside YAML and source control; `dsn_env` names the environment variable holding each full driver DSN.
+
+### CI/CD gate example
+
+Build a pinned or checksum-verified CLI artifact in the CI job, then let the verifier’s exit status gate deployment. Keep the JSON report as a restricted job artifact because mapping and rule names may be operationally sensitive:
+
+```sh
+set +e
+./bin/ikoguard verify --config migration.yaml --format json --output ikoguard-report.json
+status=$?
+set -e
+case "$status" in
+  0) echo "verification passed; deployment may continue" ;;
+  1) echo "verification found inconsistencies; stop deployment" >&2; exit 1 ;;
+  2) echo "verification did not complete; stop deployment" >&2; exit 2 ;;
+  *) echo "unexpected IkoGuard exit status: $status" >&2; exit 2 ;;
+esac
+```
+
+In GitHub Actions, use the same block as a step after loading database credentials from encrypted repository or environment secrets. Do not echo the DSN variables or upload them as artifacts.
+
+### Production database access
+
+Use a dedicated account for each endpoint with only `SELECT` on the mapped tables and the minimum connection/schema access needed to read metadata. Do not grant `INSERT`, `UPDATE`, `DELETE`, DDL, or administrative roles. The adapters start read-only transactions, but database grants remain the enforcement boundary. MySQL tables must use a transactional engine such as InnoDB for repeatable-read snapshots to stabilize table reads; nontransactional engines do not provide that guarantee. PostgreSQL uses MVCC. Configure the database server and account so connections require TLS and fail closed on invalid certificates.
+
+For example, provision each account through your secret-management process, then grant only the mapped objects:
+
+```sql
+-- MySQL (repeat for each required table)
+GRANT SELECT ON legacy.customers TO 'ikoguard_verify'@'10.20.30.40';
+
+-- PostgreSQL
+GRANT CONNECT ON DATABASE modern TO ikoguard_verify;
+GRANT USAGE ON SCHEMA modern TO ikoguard_verify;
+GRANT SELECT ON TABLE modern.customers, modern.subscriptions, modern.payments TO ikoguard_verify;
+```
+
+For MySQL with a publicly trusted certificate and a hostname matching the certificate, use a DSN suffix such as `?tls=true&timeout=5s`; the driver validates the chain and server name. For PostgreSQL, use `sslmode=verify-full` and an explicit `sslrootcert=/secure/path/ca.pem` (or the trusted system roots supported by the deployed pgx version). Use DNS names that match certificate SANs. Never use `skip-verify`, `preferred`, `sslmode=prefer`, or `sslmode=require` as a substitute for hostname and CA verification. Confirm these driver settings against the deployed versions and test that invalid certificates cause connection failure.
+
+## Synthetic benchmark (local, in-memory streams)
+
+One run per case compared one million records on each side on an Apple M3 MacBook Pro, macOS 27.2, Go 1.27.5, darwin/arm64. The streams were generated lazily, keys were numeric, each record carried one string value, and finding retention was capped at 1,000. Throughput counts records consumed across both sides. Peak RSS was measured on the compiled test binary with `/usr/bin/time -l`.
+
+| Dataset | Discrepancies | Time | Throughput | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Equal | 0 | 283.2 ms | 7.06 million records/s | 19.5 MiB |
+| Sparse | 10 changed rows | 261.3 ms | 7.65 million records/s | 19.5 MiB |
+| Dense | 1,000,000 changed rows | 280.3 ms | 7.14 million records/s | 19.5 MiB |
+
+`go test -benchmem` reported about 352 MB of cumulative allocations per comparison (about 12 million allocations); this is allocation volume, not peak resident memory. Compared with the same harness at the Phase 3 commit, cached integer keys reduced measured time from about 843–851 ms to 261–283 ms and cumulative allocation volume from about 688 MB to 352 MB. These are single-run synthetic CPU results, not database benchmarks or production guarantees.
+
+Reproduce on macOS (use `/usr/bin/time -v` on GNU/Linux to collect peak RSS):
+
+```sh
+go test -c -o /tmp/ikoguard-bench.test .
+/usr/bin/time -l /tmp/ikoguard-bench.test -test.run '^$' -test.bench '^BenchmarkMillionEqual$' -test.benchtime=1x -test.count=1 -test.benchmem
+/usr/bin/time -l /tmp/ikoguard-bench.test -test.run '^$' -test.bench '^BenchmarkMillionSparseDiscrepancies$' -test.benchtime=1x -test.count=1 -test.benchmem
+/usr/bin/time -l /tmp/ikoguard-bench.test -test.run '^$' -test.bench '^BenchmarkMillionDenseDiscrepancies$' -test.benchtime=1x -test.count=1 -test.benchmem
+```
+
+Run `goreleaser check` and `goreleaser release --snapshot --clean` to validate the cross-platform release build locally without publishing. See [RELEASING.md](RELEASING.md).
 
 Configuration uses `version: 1`, `source`, `target`, `mappings`, and optional `rules`. Each mapping names source and target schema/table/key plus an explicit list of columns and comparison types (`string`, `decimal`, or `timestamp`). Rules use `type: record_count` with `expected_count`, or `type: monetary_total` with source/target decimal column names and `expected_total`. Unknown YAML fields and extra documents are rejected. See [examples/migration.yaml](examples/migration.yaml) for a complete config.
 
@@ -104,11 +168,11 @@ func main() {
 
 ## Snapshot and safety limits
 
-The comparator sees only the records provided by its streams. It cannot create or coordinate database snapshots. The adapters open independent repeatable-read transactions, which stabilize each database separately but do not align snapshots across servers. Arrange compatible snapshots or quiescence before comparing when a consistent cross-database view is required. The adapters select data only and never write repairs or execute migrations.
+The comparator sees only the records provided by its streams. It cannot create or coordinate database snapshots. Each table mapping opens a new source and target repeatable-read transaction. Those two snapshots are independent, and later mappings open new transactions again; therefore neither cross-database views nor all tables in one multi-mapping run are guaranteed to share a point in time. Arrange compatible snapshots or quiescence spanning all mapped tables before using a result for a cutover decision. MySQL needs transactional tables such as InnoDB for repeatable-read snapshots to stabilize reads. PostgreSQL uses MVCC. The adapters select data only and never write repairs or execute migrations.
 
 The engine retains one current record from each stream and at most the configured finding sample. Counters continue over the full input. Duplicate counts represent extra occurrences beyond the first within a key group. Duplicates are supported at the stream boundary, although primary-key constraints normally prevent them in database tables.
 
-The adapters select only mapped fields inside read-only repeatable-read transactions. Identifiers are restricted to simple ASCII SQL identifiers and quoted per dialect after validation. Database errors do not include DSNs or row contents. Decimal comparison and monetary aggregation accept ordinary base-ten notation, use exact rational arithmetic, and reject exponent notation. A NULL in a monetary aggregate makes verification incomplete because a total cannot be established. Timestamp columns must be mapped explicitly; timezone-less values use the configured side-specific IANA timezone (UTC by default). MySQL `TIMESTAMP` text depends on the server session timezone, which IkoGuard does not change. Initial database support requires one single-column integer primary key per table; the adapter verifies it against database metadata. Composite and textual keys are not supported. Database snapshots are independent; arrange aligned snapshots or quiescence externally before treating a cross-database result as a consistent point-in-time verification.
+The adapters select only mapped fields inside read-only repeatable-read transactions. Identifiers are restricted to simple ASCII SQL identifiers and quoted per dialect after validation. Database errors do not include DSNs or row contents. Decimal comparison and monetary aggregation accept ordinary base-ten notation, use exact rational arithmetic, and reject exponent notation. A NULL in a monetary aggregate makes verification incomplete because a total cannot be established. Timestamp columns must be mapped explicitly; timezone-less values use the configured side-specific IANA timezone (UTC by default). MySQL `TIMESTAMP` text depends on the server session timezone, which IkoGuard does not change. Initial database support requires one single-column integer primary key per table; the adapter verifies it against database metadata. Composite and textual keys are not supported.
 
 ## Contributing
 

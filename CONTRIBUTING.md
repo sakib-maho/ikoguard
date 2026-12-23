@@ -18,7 +18,10 @@ go vet ./...
 go test ./...
 go test -race ./...
 golangci-lint run # v2.16.0
+go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 ```
+
+Run the four native Go fuzz targets with `go test -run '^$' -fuzz '^FuzzTargetName$' -fuzztime 30s ./...` (one target per command). For the one-million-record benchmarks and measured environment, use the commands in the benchmark section of [README.md](README.md).
 
 Run the real database tests with Docker Compose:
 
@@ -32,7 +35,7 @@ docker compose down
 
 The Compose fixtures contain synthetic data and use temporary filesystems. The GitHub Actions workflow runs formatting checks, vet, unit tests, race detection, lint, and real database integration tests. Keep both README files accurate when behavior or limitations change.
 
-The CI workflow also runs CLI success/failure examples and a pinned `govulncheck` scan (`go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...`).
+The CI workflow also runs CLI success/failure examples, short fuzz smoke tests, a pinned `govulncheck` scan, and a GoReleaser snapshot build with checksum verification. To reproduce the release build locally, install GoReleaser v2.20.6, then run `goreleaser check` and `goreleaser release --snapshot --clean`. This does not publish artifacts. See [RELEASING.md](RELEASING.md).
 
 ## Design expectations
 

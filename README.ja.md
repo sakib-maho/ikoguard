@@ -50,12 +50,14 @@ go test -count=1 -run 'TestDatabaseIntegration' ./...
 docker compose down
 ```
 
-リポジトリ内でCLIをビルド・実行できます。
+リポジトリ内でCLIをビルドして実行できます。
 
 ```sh
-go run ./cmd/ikoguard version
-go run ./cmd/ikoguard init --config migration.yaml
-go run ./cmd/ikoguard validate --config examples/migration.yaml
+mkdir -p bin
+go build -o ./bin/ikoguard ./cmd/ikoguard
+./bin/ikoguard version
+./bin/ikoguard init --config migration.yaml
+./bin/ikoguard validate --config examples/migration.yaml
 ```
 
 Composeのフィクスチャで成功例と失敗例を再現するには、先に`docker compose up -d --wait`を実行し、次のコマンドを使います。
@@ -63,11 +65,73 @@ Composeのフィクスチャで成功例と失敗例を再現するには、先�
 ```sh
 export IKOGUARD_MYSQL_DSN='root:ikoguard-test-only@tcp(127.0.0.1:33066)/legacy'
 export IKOGUARD_POSTGRES_DSN='postgres://ikoguard:ikoguard-test-only@127.0.0.1:55432/modern?sslmode=disable'
-go run ./cmd/ikoguard verify --config examples/migration.yaml --format json
-go run ./cmd/ikoguard verify --config examples/migration-failing.yaml
+./bin/ikoguard verify --config examples/migration.yaml --format json
+printf '成功例の終了コード: %s\n' "$?" # 0
+./bin/ikoguard verify --config examples/migration-failing.yaml
+printf '失敗例の終了コード: %s\n' "$?" # 1
 ```
 
 最初の検証は終了コード0、2つ目は行データと決済合計に不整合があるため1を返します。行データと金額合計は出力しません。設定不正、接続失敗、キャンセルなど、検証を完了できない場合は2です。`--output report.json`はモード0600の新規ファイルを作成し、既存ファイルを上書きしません。実際の認証情報はYAMLやGitに保存せず、`dsn_env`で指定した環境変数に設定してください。
+
+### CI/CDでの判定例
+
+CIジョブで固定バージョンまたはチェックサム検証済みのCLIを用意し、終了コードでデプロイを制御します。JSONレポートにはマッピング名やルール名が含まれることがあるため、アクセス制限のあるジョブ成果物として扱います。
+
+```sh
+set +e
+./bin/ikoguard verify --config migration.yaml --format json --output ikoguard-report.json
+status=$?
+set -e
+case "$status" in
+  0) echo "検証成功。デプロイを続行できます" ;;
+  1) echo "不整合を検出しました。デプロイを停止します" >&2; exit 1 ;;
+  2) echo "検証が完了しませんでした。デプロイを停止します" >&2; exit 2 ;;
+  *) echo "想定外の終了コード: $status" >&2; exit 2 ;;
+esac
+```
+
+GitHub Actionsでは、暗号化されたリポジトリまたはEnvironment Secretから認証情報を読み込んだ後に同じブロックを実行します。DSN環境変数をログに出したり、成果物へ含めたりしないでください。
+
+### 本番データベースへの接続
+
+接続先ごとに専用アカウントを作り、対応付けたテーブルの`SELECT`と、接続・スキーマ・メタデータ参照に必要な最小権限だけを付与します。`INSERT`、`UPDATE`、`DELETE`、DDL、管理者権限は付与しません。アダプターは読み取り専用トランザクションを開始しますが、最終的な強制境界はデータベース権限です。MySQLでは、Repeatable Readのスナップショットを安定させるため、InnoDBなどトランザクション対応エンジンを使用してください。非トランザクションエンジンでは同じ保証は得られません。PostgreSQLはMVCCを使用します。サーバー側でもTLSを必須にし、証明書不正時に接続を失敗させてください。
+
+アカウントはSecret Managerなどで作成・管理し、必要なオブジェクトだけに権限を付与します。
+
+```sql
+-- MySQL（必要なテーブルごとに設定）
+GRANT SELECT ON legacy.customers TO 'ikoguard_verify'@'10.20.30.40';
+
+-- PostgreSQL
+GRANT CONNECT ON DATABASE modern TO ikoguard_verify;
+GRANT USAGE ON SCHEMA modern TO ikoguard_verify;
+GRANT SELECT ON TABLE modern.customers, modern.subscriptions, modern.payments TO ikoguard_verify;
+```
+
+MySQLで公開CA発行かつ接続ホスト名と証明書名が一致する場合、DSNに`?tls=true&timeout=5s`を指定できます。ドライバーが証明書チェーンとサーバー名を検証します。PostgreSQLでは`sslmode=verify-full`と`sslrootcert=/secure/path/ca.pem`（または利用するpgxバージョンがサポートするシステム信頼ルート）を指定します。証明書SANと一致するDNS名を使ってください。`skip-verify`、`preferred`、`sslmode=prefer`、`sslmode=require`をホスト名・CA検証の代わりに使わないでください。利用するドライバーのバージョンと設定を確認し、不正な証明書で接続が失敗することをテストしてください。
+
+## 合成データのベンチマーク
+
+Apple M3 MacBook Pro、macOS 27.2、Go 1.27.5、darwin/arm64で、各ケース1回、左右それぞれ100万件を比較しました。ストリームは遅延生成し、数値キーと文字列値を各レコードに1つ使い、差分保持上限は1,000件です。処理速度は両側から読み取ったレコード数の合計で計算し、ピークRSSはコンパイル済みテストバイナリを`/usr/bin/time -l`で測定しました。
+
+| データセット | 不整合 | 実行時間 | スループット | ピークRSS |
+| --- | ---: | ---: | ---: | ---: |
+| 一致 | 0 | 283.2 ms | 706万件/秒 | 19.5 MiB |
+| 疎な差分 | 変更10件 | 261.3 ms | 765万件/秒 | 19.5 MiB |
+| 密な差分 | 変更1,000,000件 | 280.3 ms | 714万件/秒 | 19.5 MiB |
+
+`go test -benchmem`の累積割り当ては比較1回あたり約352 MB、約1,200万回でした。これは割り当て総量であり、ピーク常駐メモリではありません。Phase 3の同一ハーネスでは約843〜851 ms、約688 MBでした。整数キーを一度解析して再利用する変更により、今回の単回測定では実行時間が約261〜283 ms、累積割り当てが約352 MBになりました。データベースを含まない合成CPU測定であり、本番性能を保証する数値ではありません。
+
+macOSでの再現コマンド（GNU/LinuxではピークRSS取得に`/usr/bin/time -v`を使用）：
+
+```sh
+go test -c -o /tmp/ikoguard-bench.test .
+/usr/bin/time -l /tmp/ikoguard-bench.test -test.run '^$' -test.bench '^BenchmarkMillionEqual$' -test.benchtime=1x -test.count=1 -test.benchmem
+/usr/bin/time -l /tmp/ikoguard-bench.test -test.run '^$' -test.bench '^BenchmarkMillionSparseDiscrepancies$' -test.benchtime=1x -test.count=1 -test.benchmem
+/usr/bin/time -l /tmp/ikoguard-bench.test -test.run '^$' -test.bench '^BenchmarkMillionDenseDiscrepancies$' -test.benchtime=1x -test.count=1 -test.benchmem
+```
+
+公開せずにリリース設定とクロスプラットフォームビルドを確認するには、`goreleaser check`と`goreleaser release --snapshot --clean`を実行します。手順は[RELEASING.md](RELEASING.md)を参照してください。
 
 設定は`version: 1`、`source`、`target`、`mappings`、任意の`rules`で構成します。各マッピングには移行元・移行先のスキーマ、テーブル、キーと、比較方式（`string`、`decimal`、`timestamp`）を明示した列対応を記載します。ルールは`record_count`と`expected_count`、または`monetary_total`と移行元・移行先の10進数列および`expected_total`を指定します。未知のYAML項目や複数ドキュメントは拒否します。全項目の例は[examples/migration.yaml](examples/migration.yaml)を参照してください。
 
@@ -104,7 +168,7 @@ func main() {
 
 ## スナップショットと制約
 
-比較エンジンはデータベースのスナップショットを作成・調整しません。アダプターはそれぞれ独立したRepeatable Readトランザクションを開きます。各データベース内の参照は安定しますが、サーバー間でスナップショット時点は一致しません。一貫した比較が必要な場合は、IkoGuardの外側で互換性のあるスナップショットまたは更新停止を用意してください。アダプターはSELECTのみを実行し、修復や移行は行いません。
+比較エンジンはデータベースのスナップショットを作成・調整しません。テーブルマッピングごとに移行元と移行先で新しいRepeatable Readトランザクションを開始します。両側のスナップショットは独立しており、次のマッピングではさらに新しいトランザクションを開くため、データベース間でも複数テーブル間でも同じ時点のデータとは限りません。カットオーバー判断に一貫した比較が必要な場合は、全マッピングを対象に、IkoGuardの外側で互換性のあるスナップショットまたは更新停止を用意してください。MySQLではInnoDBなどのトランザクション対応テーブルがRepeatable Readの安定性に必要です。PostgreSQLはMVCCを使用します。アダプターはSELECTのみを実行し、修復や移行は行いません。
 
 比較中はストリームごとに現在のレコードを1件保持し、差分詳細は指定した上限まで保持します。集計値は全入力を処理して算出します。重複件数は、同じキーの最初のレコードを除いた余分な出現数です。データベースの主キー制約により通常は発生しませんが、ストリーム境界で検出し、単体テストしています。
 
