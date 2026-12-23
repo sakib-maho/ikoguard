@@ -34,6 +34,8 @@ archives:
       - SECURITY.md
       - RELEASING.md
       - CHANGELOG.md
+      - THIRD_PARTY_NOTICES.md
+      - third_party/licenses/*
 
 checksum:
   name_template: checksums.txt

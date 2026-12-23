@@ -38,16 +38,20 @@ jobs:
         run: docker compose up -d --wait
       - name: Database integration tests
         env:
-          IKOGUARD_MYSQL_DSN: root:ikoguard-test-only@tcp(127.0.0.1:33066)/legacy
-          IKOGUARD_POSTGRES_DSN: postgres://ikoguard:ikoguard-test-only@127.0.0.1:55432/modern?sslmode=disable
+          IKOGUARD_MYSQL_DSN: ikoguard_reader:ikoguard-readonly-test@tcp(127.0.0.1:33066)/legacy
+          IKOGUARD_POSTGRES_DSN: postgres://ikoguard_reader:ikoguard-readonly-test@127.0.0.1:55432/modern?sslmode=disable
         run: go test -count=1 -run 'TestDatabaseIntegration' ./...
       - name: CLI end-to-end fixtures
         env:
-          IKOGUARD_MYSQL_DSN: root:ikoguard-test-only@tcp(127.0.0.1:33066)/legacy
-          IKOGUARD_POSTGRES_DSN: postgres://ikoguard:ikoguard-test-only@127.0.0.1:55432/modern?sslmode=disable
+          IKOGUARD_MYSQL_DSN: ikoguard_reader:ikoguard-readonly-test@tcp(127.0.0.1:33066)/legacy
+          IKOGUARD_POSTGRES_DSN: postgres://ikoguard_reader:ikoguard-readonly-test@127.0.0.1:55432/modern?sslmode=disable
         run: go test -count=1 -run 'TestCLIIntegrationExamples' ./cmd/ikoguard
       - name: Dependency vulnerability scan
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+      - name: Dependency license check
+        run: |
+          go install github.com/google/go-licenses/v2@v2.0.1
+          "$(go env GOPATH)/bin/go-licenses" check ./cmd/ikoguard --allowed_licenses=MIT,BSD-3-Clause,MPL-2.0
       - name: Release build verification
         uses: goreleaser/goreleaser-action@4c6ab561adb47e50c45ef534e2155934e91c40c1 # v7.2.0
         with:
@@ -58,3 +62,32 @@ jobs:
       - name: Stop database fixtures
         if: always()
         run: docker compose down
+  native-cli:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            suffix: ''
+          - os: macos-latest
+            suffix: ''
+          - os: windows-latest
+            suffix: '.exe'
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache: true
+      - name: Build and smoke test native CLI
+        shell: bash
+        run: |
+          go build -o "ikoguard${{ matrix.suffix }}" ./cmd/ikoguard
+          ./ikoguard${{ matrix.suffix }} version
+          ./ikoguard${{ matrix.suffix }} validate --config examples/migration.yaml
+          set +e
+          ./ikoguard${{ matrix.suffix }} validate --config no-such-config.yaml
+          code=$?
+          set -e
+          test "$code" -eq 2

@@ -48,3 +48,9 @@ CREATE TABLE payment_delta (
   total NUMERIC(24, 8) NOT NULL
 );
 INSERT INTO payment_delta VALUES (9001, 0.10010000);
+
+CREATE ROLE ikoguard_reader LOGIN PASSWORD 'ikoguard-readonly-test';
+GRANT CONNECT ON DATABASE modern TO ikoguard_reader;
+GRANT USAGE ON SCHEMA modern TO ikoguard_reader;
+GRANT SELECT ON modern.customers, modern.subscriptions, modern.payments,
+  modern.customer_delta, modern.payment_delta TO ikoguard_reader;

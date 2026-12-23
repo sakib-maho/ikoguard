@@ -2,9 +2,11 @@ package ikoguard
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"net"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -19,6 +21,69 @@ func integrationConfig(sourceTable, targetTable, sourceKey, targetKey string, co
 		SourceTimezone: "UTC",
 		TargetTimezone: "UTC",
 		Mapping:        DatabaseMapping{SourceSchema: "legacy", SourceTable: sourceTable, SourceKey: sourceKey, TargetSchema: "modern", TargetTable: targetTable, TargetKey: targetKey, Columns: columns},
+	}
+}
+
+func TestDatabaseIntegrationUsesReadOnlyFixtureAccounts(t *testing.T) {
+	requireIntegrationDBs(t)
+	mysqlDB, err := sql.Open("mysql", os.Getenv("IKOGUARD_MYSQL_DSN"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := mysqlDB.Close(); err != nil {
+			t.Errorf("close MySQL connection: %v", err)
+		}
+	})
+	var mysqlUser string
+	if err := mysqlDB.QueryRow("SELECT CURRENT_USER()").Scan(&mysqlUser); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(mysqlUser, "ikoguard_reader@") {
+		t.Fatalf("MySQL user = %q, want fixture reader", mysqlUser)
+	}
+	rows, err := mysqlDB.Query("SHOW GRANTS FOR CURRENT_USER()")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := rows.Close(); err != nil {
+			t.Errorf("close MySQL grant rows: %v", err)
+		}
+	})
+	for rows.Next() {
+		var grant string
+		if err := rows.Scan(&grant); err != nil {
+			t.Fatal(err)
+		}
+		upper := strings.ToUpper(grant)
+		if !strings.Contains(upper, "SELECT") && !strings.Contains(upper, "USAGE") {
+			t.Fatalf("unexpected MySQL grant: %s", grant)
+		}
+		if strings.Contains(upper, "ALL PRIVILEGES") || strings.Contains(upper, "INSERT") || strings.Contains(upper, "UPDATE") || strings.Contains(upper, "DELETE") || strings.Contains(upper, "CREATE") {
+			t.Fatalf("write-capable MySQL grant: %s", grant)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	postgresDB, err := sql.Open("pgx", os.Getenv("IKOGUARD_POSTGRES_DSN"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := postgresDB.Close(); err != nil {
+			t.Errorf("close PostgreSQL connection: %v", err)
+		}
+	})
+	var pgUser string
+	var canSelect, canInsert bool
+	if err := postgresDB.QueryRow("SELECT current_user, has_table_privilege(current_user, 'modern.customers', 'SELECT'), has_table_privilege(current_user, 'modern.customers', 'INSERT')").Scan(&pgUser, &canSelect, &canInsert); err != nil {
+		t.Fatal(err)
+	}
+	if pgUser != "ikoguard_reader" || !canSelect || canInsert {
+		t.Fatalf("PostgreSQL account privileges = user %q select %v insert %v", pgUser, canSelect, canInsert)
 	}
 }
 

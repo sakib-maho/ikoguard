@@ -37,6 +37,23 @@ func TestCLICommandsAndInitPermissions(t *testing.T) {
 	}
 }
 
+func TestResolveVersionPrefersLinkerValueThenModuleVersion(t *testing.T) {
+	tests := []struct {
+		name, linked, module, want string
+	}{
+		{name: "release linker value", linked: "1.0.0", module: "(devel)", want: "1.0.0"},
+		{name: "go install module version", linked: "dev", module: "v1.0.0", want: "v1.0.0"},
+		{name: "development source", linked: "dev", module: "(devel)", want: "dev"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := resolveVersion(test.linked, test.module); got != test.want {
+				t.Fatalf("resolveVersion(%q, %q) = %q, want %q", test.linked, test.module, got, test.want)
+			}
+		})
+	}
+}
+
 func TestReportRedactsMonetaryValuesAndKeepsZeroCounts(t *testing.T) {
 	report := ig.VerificationReport{Complete: true, Equal: false, Rules: []ig.RuleResult{
 		{Name: "empty", Kind: ig.RecordCountRule, Passed: true},

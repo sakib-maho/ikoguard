@@ -30,22 +30,31 @@ IkoGuardは、システム移行後のデータが技術面と業務面の整合
 
 Phase 3では、厳格なYAML設定検証、複数テーブルの対応付け、レコード件数と厳密な金額合計の業務ルール、人が読めるレポートとバージョン付きJSONレポートをCLIで利用できます。検証が完全に終わり整合している場合のみ終了コード0、不整合を検出した場合は1、設定または実行エラーで検証が完了しない場合は2を返します。レポートには行キー、行データ、DSN、金額合計を出力しません。本リポジトリのCIでは、合成したMySQL/PostgreSQLフィクスチャを使ってCLIも検証します。
 
-## インストールと利用（ライブラリ）
+## CLIのインストールと利用
 
-現時点ではモジュールを公開していません。リポジトリを取得してローカルでテストを実行できます。
+v1.0.0はリリース準備中で、まだ公開していません。リリース承認後は`go install`でタグ付きモジュールをインストールするか、各OS向けアーカイブをダウンロードしてSHA-256チェックサムを検証できます。現在の非公開候補版はソースからビルドできます。
 
 ```sh
 git clone https://github.com/sakib-maho/ikoguard.git
 cd ikoguard
 go test ./...
+go build -o ./bin/ikoguard ./cmd/ikoguard
 ```
+
+v1.0.0の承認とタグ作成後に利用するモジュールインストールコマンド:
+
+```sh
+go install github.com/sakib-maho/ikoguard/cmd/ikoguard@v1.0.0
+```
+
+リリースアーカイブはLinux、macOS、Windowsのamd64およびarm64向けを予定しています。ダウンロード後は同梱の`checksums.txt`で検証してください。アーカイブにはMITライセンスと依存ライセンス通知を含めます。リポジトリは非公開で、現時点でリリース成果物はありません。
 
 実際のデータベースを使う統合テストでは、Docker DesktopなどのDocker Engineを起動してから次を実行します。
 
 ```sh
 docker compose up -d --wait
-IKOGUARD_MYSQL_DSN='root:ikoguard-test-only@tcp(127.0.0.1:33066)/legacy' \
-IKOGUARD_POSTGRES_DSN='postgres://ikoguard:ikoguard-test-only@127.0.0.1:55432/modern?sslmode=disable' \
+IKOGUARD_MYSQL_DSN='ikoguard_reader:ikoguard-readonly-test@tcp(127.0.0.1:33066)/legacy' \
+IKOGUARD_POSTGRES_DSN='postgres://ikoguard_reader:ikoguard-readonly-test@127.0.0.1:55432/modern?sslmode=disable' \
 go test -count=1 -run 'TestDatabaseIntegration' ./...
 docker compose down
 ```
@@ -63,8 +72,8 @@ go build -o ./bin/ikoguard ./cmd/ikoguard
 Composeのフィクスチャで成功例と失敗例を再現するには、先に`docker compose up -d --wait`を実行し、次のコマンドを使います。
 
 ```sh
-export IKOGUARD_MYSQL_DSN='root:ikoguard-test-only@tcp(127.0.0.1:33066)/legacy'
-export IKOGUARD_POSTGRES_DSN='postgres://ikoguard:ikoguard-test-only@127.0.0.1:55432/modern?sslmode=disable'
+export IKOGUARD_MYSQL_DSN='ikoguard_reader:ikoguard-readonly-test@tcp(127.0.0.1:33066)/legacy'
+export IKOGUARD_POSTGRES_DSN='postgres://ikoguard_reader:ikoguard-readonly-test@127.0.0.1:55432/modern?sslmode=disable'
 ./bin/ikoguard verify --config examples/migration.yaml --format json
 printf '成功例の終了コード: %s\n' "$?" # 0
 ./bin/ikoguard verify --config examples/migration-failing.yaml

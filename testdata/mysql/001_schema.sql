@@ -49,3 +49,10 @@ CREATE TABLE payment_delta (
   amount DECIMAL(24, 8) NOT NULL
 );
 INSERT INTO payment_delta VALUES (9001, 0.10000000);
+
+CREATE USER 'ikoguard_reader'@'%' IDENTIFIED BY 'ikoguard-readonly-test';
+GRANT SELECT ON legacy.customers TO 'ikoguard_reader'@'%';
+GRANT SELECT ON legacy.subscriptions TO 'ikoguard_reader'@'%';
+GRANT SELECT ON legacy.payments TO 'ikoguard_reader'@'%';
+GRANT SELECT ON legacy.customer_delta TO 'ikoguard_reader'@'%';
+GRANT SELECT ON legacy.payment_delta TO 'ikoguard_reader'@'%';

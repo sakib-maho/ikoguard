@@ -27,8 +27,8 @@ Run the real database tests with Docker Compose:
 
 ```sh
 docker compose up -d --wait
-IKOGUARD_MYSQL_DSN='root:ikoguard-test-only@tcp(127.0.0.1:33066)/legacy' \
-IKOGUARD_POSTGRES_DSN='postgres://ikoguard:ikoguard-test-only@127.0.0.1:55432/modern?sslmode=disable' \
+IKOGUARD_MYSQL_DSN='ikoguard_reader:ikoguard-readonly-test@tcp(127.0.0.1:33066)/legacy' \
+IKOGUARD_POSTGRES_DSN='postgres://ikoguard_reader:ikoguard-readonly-test@127.0.0.1:55432/modern?sslmode=disable' \
 go test -count=1 -run 'TestDatabaseIntegration' ./...
 docker compose down
 ```

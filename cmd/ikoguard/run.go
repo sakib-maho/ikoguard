@@ -32,7 +32,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, lookupEnv
 			_, _ = fmt.Fprintln(stderr, "version accepts no options")
 			return exitFailure
 		}
-		_, _ = fmt.Fprintf(stdout, "ikoguard %s\n", Version)
+		_, _ = fmt.Fprintf(stdout, "ikoguard %s\n", effectiveVersion())
 		return exitSuccess
 	case "init":
 		return runInit(args[1:], stdout, stderr)

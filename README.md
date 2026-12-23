@@ -30,22 +30,31 @@ The intended users are engineers and teams responsible for database migrations, 
 
 The Phase 3 CLI supports strict YAML validation, multiple table mappings, record-count rules, exact monetary-total rules, human-readable or versioned JSON reports, and safe output files. It exits 0 only after complete consistent verification, 1 after a complete verification finds an inconsistency, and 2 on configuration or execution failure. Reports redact row keys, row values, DSNs, and monetary totals. Repository CI exercises the CLI against synthetic MySQL/PostgreSQL fixtures.
 
-## Install and use
+## Install and use the CLI
 
-The module is not published yet. Clone the repository and run the tests:
+The v1.0.0 release is being prepared and has not been published. After release approval, install the tagged module with `go install`, or download a platform archive and verify its SHA-256 checksum. For the current private release candidate, build from source:
 
 ```sh
 git clone https://github.com/sakib-maho/ikoguard.git
 cd ikoguard
 go test ./...
+go build -o ./bin/ikoguard ./cmd/ikoguard
 ```
+
+After v1.0.0 is approved and tagged, the module install command will be:
+
+```sh
+go install github.com/sakib-maho/ikoguard/cmd/ikoguard@v1.0.0
+```
+
+Release archives will cover Linux, macOS, and Windows on amd64 and arm64. Verify downloads with the accompanying `checksums.txt`; archives include the MIT license and third-party license notices. The repository is private and no release artifacts are available yet.
 
 To run the real database integration suite, start Docker Desktop (or another Docker Engine), then:
 
 ```sh
 docker compose up -d --wait
-IKOGUARD_MYSQL_DSN='root:ikoguard-test-only@tcp(127.0.0.1:33066)/legacy' \
-IKOGUARD_POSTGRES_DSN='postgres://ikoguard:ikoguard-test-only@127.0.0.1:55432/modern?sslmode=disable' \
+IKOGUARD_MYSQL_DSN='ikoguard_reader:ikoguard-readonly-test@tcp(127.0.0.1:33066)/legacy' \
+IKOGUARD_POSTGRES_DSN='postgres://ikoguard_reader:ikoguard-readonly-test@127.0.0.1:55432/modern?sslmode=disable' \
 go test -count=1 -run 'TestDatabaseIntegration' ./...
 docker compose down
 ```
@@ -63,8 +72,8 @@ go build -o ./bin/ikoguard ./cmd/ikoguard
 The reproducible success and failure examples use the Compose fixtures. Start them with `docker compose up -d --wait`, then run:
 
 ```sh
-export IKOGUARD_MYSQL_DSN='root:ikoguard-test-only@tcp(127.0.0.1:33066)/legacy'
-export IKOGUARD_POSTGRES_DSN='postgres://ikoguard:ikoguard-test-only@127.0.0.1:55432/modern?sslmode=disable'
+export IKOGUARD_MYSQL_DSN='ikoguard_reader:ikoguard-readonly-test@tcp(127.0.0.1:33066)/legacy'
+export IKOGUARD_POSTGRES_DSN='postgres://ikoguard_reader:ikoguard-readonly-test@127.0.0.1:55432/modern?sslmode=disable'
 ./bin/ikoguard verify --config examples/migration.yaml --format json
 printf 'successful example exit: %s\n' "$?" # 0
 ./bin/ikoguard verify --config examples/migration-failing.yaml
