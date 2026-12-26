@@ -2,7 +2,12 @@
 
 ## Supported versions
 
-No version has been released yet. Security fixes will be made on the default development branch until releases are established.
+Security fixes are made on the default branch and shipped in a new release of the latest major version.
+
+| Version | Supported |
+| --- | --- |
+| v1.x (latest release) | Yes |
+| Untagged development builds | No |
 
 ## Reporting a vulnerability
 
@@ -19,4 +24,4 @@ Please do not disclose suspected vulnerabilities in a public issue. Use GitHub's
 
 The CLI and adapters never intentionally log credentials or row values. Error messages from the CLI should remain safe for CI logs; users should still avoid enabling driver-level debug logging outside controlled environments.
 
-The CI workflow runs `govulncheck` on the module and builds release snapshots without publishing them. GoReleaser snapshot mode writes artifacts under `dist/` only. No release tag or publication has been configured.
+The CI workflow runs `govulncheck` on the module and builds release snapshots without publishing them. GoReleaser snapshot mode writes artifacts under `dist/` only. Releases are published manually by the maintainer from a reviewed tag; see [RELEASING.md](RELEASING.md).

@@ -32,7 +32,18 @@ Phase 3では、厳格なYAML設定検証、複数テーブルの対応付け、
 
 ## CLIのインストールと利用
 
-v1.0.0はリリース準備中で、まだ公開していません。リリース承認後は`go install`でタグ付きモジュールをインストールするか、各OS向けアーカイブをダウンロードしてSHA-256チェックサムを検証できます。現在の非公開候補版はソースからビルドできます。
+Go 1.25以降を使ってv1.0.0をインストールできます。
+
+```sh
+go install github.com/sakib-maho/ikoguard/cmd/ikoguard@v1.0.0
+ikoguard version
+```
+
+`GOBIN`を設定していない場合、バイナリは`$(go env GOPATH)/bin`に配置されます。このディレクトリを`PATH`に含めてください。
+
+Linux、macOS、Windowsのamd64およびarm64向けビルド済みアーカイブは、[v1.0.0のリリースページ](https://github.com/sakib-maho/ikoguard/releases/tag/v1.0.0)から入手できます。ダウンロード後は、同じページにある`checksums.txt`（SHA-256）で検証してください。アーカイブにはMITライセンスと依存ライセンス通知を含みます。
+
+ソースからビルドする場合:
 
 ```sh
 git clone https://github.com/sakib-maho/ikoguard.git
@@ -40,14 +51,6 @@ cd ikoguard
 go test ./...
 go build -o ./bin/ikoguard ./cmd/ikoguard
 ```
-
-v1.0.0の承認とタグ作成後に利用するモジュールインストールコマンド:
-
-```sh
-go install github.com/sakib-maho/ikoguard/cmd/ikoguard@v1.0.0
-```
-
-リリースアーカイブはLinux、macOS、Windowsのamd64およびarm64向けを予定しています。ダウンロード後は同梱の`checksums.txt`で検証してください。アーカイブにはMITライセンスと依存ライセンス通知を含めます。リポジトリは非公開で、現時点でリリース成果物はありません。
 
 実際のデータベースを使う統合テストでは、Docker DesktopなどのDocker Engineを起動してから次を実行します。
 

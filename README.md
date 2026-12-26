@@ -32,7 +32,18 @@ The Phase 3 CLI supports strict YAML validation, multiple table mappings, record
 
 ## Install and use the CLI
 
-The v1.0.0 release is being prepared and has not been published. After release approval, install the tagged module with `go install`, or download a platform archive and verify its SHA-256 checksum. For the current private release candidate, build from source:
+Install v1.0.0 with Go 1.25 or later:
+
+```sh
+go install github.com/sakib-maho/ikoguard/cmd/ikoguard@v1.0.0
+ikoguard version
+```
+
+`go install` places the binary in `$(go env GOPATH)/bin` unless `GOBIN` is set; make sure that directory is on your `PATH`.
+
+Prebuilt archives for Linux, macOS, and Windows on amd64 and arm64 are on the [v1.0.0 release page](https://github.com/sakib-maho/ikoguard/releases/tag/v1.0.0). Verify downloads with the accompanying `checksums.txt` (SHA-256); archives include the MIT license and third-party license notices.
+
+To build from source:
 
 ```sh
 git clone https://github.com/sakib-maho/ikoguard.git
@@ -40,14 +51,6 @@ cd ikoguard
 go test ./...
 go build -o ./bin/ikoguard ./cmd/ikoguard
 ```
-
-After v1.0.0 is approved and tagged, the module install command will be:
-
-```sh
-go install github.com/sakib-maho/ikoguard/cmd/ikoguard@v1.0.0
-```
-
-Release archives will cover Linux, macOS, and Windows on amd64 and arm64. Verify downloads with the accompanying `checksums.txt`; archives include the MIT license and third-party license notices. The repository is private and no release artifacts are available yet.
 
 To run the real database integration suite, start Docker Desktop (or another Docker Engine), then:
 

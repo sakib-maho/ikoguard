@@ -1,6 +1,6 @@
 # Release process
 
-IkoGuard release artifacts are built from a reviewed commit and a reviewed version tag. Release publication is not automated in CI. Before the first release, keep the repository private and complete the checks below; publishing remains a deliberate maintainer action.
+IkoGuard release artifacts are built from a reviewed commit and a reviewed version tag. Release publication is not automated in CI. Complete the checks below before each release; publishing is a deliberate maintainer action.
 
 ## Local verification without publishing
 
@@ -27,13 +27,18 @@ dist/ikoguard_darwin_arm64_v8.0/ikoguard version
 
 GoReleaser builds `linux`, `darwin`, and `windows` for `amd64` and `arm64`. Archives are `.tar.gz` except Windows `.zip`. `checksums.txt` contains SHA-256 checksums. Builds disable CGO so the CLI has no C runtime dependency. This is a cross-build matrix, not a claim of runtime testing on each operating system.
 
-## Maintainer release steps (not yet run)
+## Maintainer release steps
 
-1. Confirm the repository visibility and release decision with the project owner.
+1. Confirm the release decision with the project owner.
 2. Review the changelog, security notes, supported Go version, and CI result for the exact commit.
-3. Create and push a semantic version tag only after explicit project approval.
+3. Create and push an annotated semantic version tag only after explicit project approval. Never move or overwrite a published tag.
 4. In a clean checkout of that tag, rerun the checks above and inspect a snapshot build.
-5. Publish with GoReleaser and a narrowly scoped GitHub token only after artifact names, checksums, and release notes are reviewed.
-6. Verify downloaded checksums and the published release page.
+5. Publish with GoReleaser and a narrowly scoped GitHub token only after artifact names, checksums, and release notes are reviewed:
 
-No release tag, publish workflow, package registry upload, or binary publication is configured by this document.
+   ```sh
+   goreleaser release --clean --release-notes release-notes/vX.Y.Z.md
+   ```
+
+6. Verify downloaded checksums, the published release page, and `go install` of the tagged version from a clean environment.
+
+CI builds snapshots only. It has no publish workflow.

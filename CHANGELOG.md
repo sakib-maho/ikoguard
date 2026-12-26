@@ -1,11 +1,13 @@
 # Changelog
 
-## v1.0.0 — release candidate (not released)
+## v1.0.0 — 2026-12-26
+
+First public release. It includes the work listed under Phases 1–3 below, plus:
 
 - Hardened configuration parse errors and comparison validation errors so malformed YAML, keys, and invalid values are not copied into CLI errors.
 - Cached parsed integer keys during ordered comparisons; added property-oriented native Go fuzz targets and one-million-record-per-side benchmarks.
 - Documented per-table transaction boundaries, snapshot alignment, transactional storage requirements, least-privilege database grants, and verified TLS DSNs.
-- Added GoReleaser v2 cross-platform archives and SHA-256 checksums, snapshot build instructions, and release verification in CI. No tag or binary was published.
+- Added GoReleaser v2 cross-platform archives and SHA-256 checksums, snapshot build instructions, and release verification in CI.
 - Added bundled runtime dependency license texts and a third-party notice manifest for archive distribution.
 - Added least-privilege fixture reader accounts and native Linux, macOS, and Windows CLI smoke tests.
 - `ikoguard version` now falls back to Go module build information when no linker version is set, so versioned `go install` builds report their module version.
