@@ -25,7 +25,7 @@ The intended users are engineers and teams responsible for database migrations, 
 - Supports explicit source-to-target table and column mappings with string, exact decimal, timestamp, and boolean comparison kinds.
 - Preserves SQL NULL as a distinct value. Strings, including Japanese text, are compared exactly without Unicode normalization.
 - Interprets timestamps as instants. Offset-bearing values retain their offset meaning; timezone-less values use the configured side-specific IANA timezone (UTC by default).
-- Compares MySQL `1`/`0` with PostgreSQL `true`/`false` in columns mapped as `boolean`, and rejects any other value. (Not in v1.0.0; see [Boolean columns](#boolean-columns).)
+- Compares MySQL `1`/`0` with PostgreSQL `true`/`false` in columns mapped as `boolean`, and rejects any other value. See [Boolean columns](#boolean-columns).
 - Opens read-only repeatable-read transactions and honors connection timeouts and context cancellation.
 - Uses constant input-side working memory and retains at most 1,000 findings by default while reporting exact discrepancy counts.
 
@@ -33,16 +33,16 @@ The Phase 3 CLI supports strict YAML validation, multiple table mappings, record
 
 ## Install and use the CLI
 
-Install v1.0.0 with Go 1.25 or later:
+Install v1.1.0 with Go 1.25 or later:
 
 ```sh
-go install github.com/sakib-maho/ikoguard/cmd/ikoguard@v1.0.0
+go install github.com/sakib-maho/ikoguard/cmd/ikoguard@v1.1.0
 ikoguard version
 ```
 
 `go install` places the binary in `$(go env GOPATH)/bin` unless `GOBIN` is set; make sure that directory is on your `PATH`.
 
-Prebuilt archives for Linux, macOS, and Windows on amd64 and arm64 are on the [v1.0.0 release page](https://github.com/sakib-maho/ikoguard/releases/tag/v1.0.0). Verify downloads with the accompanying `checksums.txt` (SHA-256); archives include the MIT license and third-party license notices.
+Prebuilt archives for Linux, macOS, and Windows on amd64 and arm64 are on the [v1.1.0 release page](https://github.com/sakib-maho/ikoguard/releases/tag/v1.1.0). Verify downloads with the accompanying `checksums.txt` (SHA-256); archives include the MIT license and third-party license notices.
 
 To build from source:
 
@@ -150,7 +150,7 @@ Configuration uses `version: 1`, `source`, `target`, `mappings`, and optional `r
 
 ### Boolean columns
 
-The `boolean` type is available on `main` and is not part of v1.0.0, which rejects it as an unsupported kind. The current example configs use it, so run them with a build from source.
+The `boolean` type requires v1.1.0 or later. The example configs use it, so v1.0.0 rejects them.
 
 MySQL `BOOL` is `TINYINT(1)` and reads back as `1` or `0`, while PostgreSQL `boolean` reads back as `true` or `false`. Map the pair explicitly to compare by meaning:
 
@@ -164,7 +164,7 @@ columns:
 | MySQL | `1` | `0` | Rejected |
 | PostgreSQL | `true` | `false` | Rejected |
 
-NULL equals only NULL; it never equals `false`. MySQL `TINYINT(1)` can hold other integers such as `2` or `-1`. Those values, and encodings such as `Y`/`N` or MySQL `BIT(1)`, stop verification with exit code 2. The error names the side but not the column, key, or value. Boolean semantics are never inferred: a column mapped as `string` still compares `1` and `true` as different text. The check applies to the value read, not the declared column type.
+NULL equals only NULL; it never equals `false`. MySQL `TINYINT(1)` can hold other integers such as `2` or `-1`. Those values, and encodings such as `Y`/`N`, `t`/`f`, MySQL `BIT(1)`, or PostgreSQL integer flags, stop verification with exit code 2. The error names the side but not the column, key, or value. Boolean semantics are never inferred: a column mapped as `string` still compares `1` and `true` as different text. The check applies to the value read, not the declared column type, so a text column that holds only accepted values also passes when mapped as `boolean`.
 
 Compose uses synthetic fixtures and temporary container filesystems. The credentials above are only for local tests.
 

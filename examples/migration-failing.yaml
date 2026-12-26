@@ -1,3 +1,4 @@
+# Requires IkoGuard v1.1.0 or later (uses the boolean column type).
 version: 1
 connection_timeout: 5s
 max_findings: 20

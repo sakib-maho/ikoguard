@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.1.0 — 2026-12-26
 
 - Added the explicit `boolean` comparison type for MySQL `TINYINT(1)` and PostgreSQL `boolean` columns ([#1](https://github.com/sakib-maho/ikoguard/issues/1)). MySQL accepts only `1`/`0` and PostgreSQL only `true`/`false`; NULL stays distinct, and any other value stops verification with an error that omits the value. The Go API adds `BooleanValue` and `Boolean`.
 - Existing `string`, `decimal`, and `timestamp` comparisons are unchanged. Boolean semantics are never inferred.
