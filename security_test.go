@@ -13,6 +13,7 @@ func TestComparisonErrorsDoNotExposeRecordData(t *testing.T) {
 		source []Record
 	}{
 		{name: "invalid decimal", source: []Record{{Key: "1", Values: []Value{Decimal(secret)}}}},
+		{name: "invalid boolean", source: []Record{{Key: "1", Values: []Value{{Kind: BooleanValue, Text: secret}}}}},
 		{name: "unsorted keys", source: []Record{{Key: "2", NumericKey: true}, {Key: "1", NumericKey: true, Values: []Value{String(secret)}}}},
 	}
 	for _, test := range tests {

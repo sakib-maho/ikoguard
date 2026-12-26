@@ -22,9 +22,10 @@ The intended users are engineers and teams responsible for database migrations, 
 - Compares synthetic streams or mapped MySQL/PostgreSQL table pairs in ascending key order.
 - Reports missing, unexpected, changed, and duplicate keys.
 - Requires one integer primary key per mapped table; keys are ordered numerically across engines.
-- Supports explicit source-to-target table and column mappings with string, exact decimal, and timestamp comparison kinds.
+- Supports explicit source-to-target table and column mappings with string, exact decimal, timestamp, and boolean comparison kinds.
 - Preserves SQL NULL as a distinct value. Strings, including Japanese text, are compared exactly without Unicode normalization.
 - Interprets timestamps as instants. Offset-bearing values retain their offset meaning; timezone-less values use the configured side-specific IANA timezone (UTC by default).
+- Compares MySQL `1`/`0` with PostgreSQL `true`/`false` in columns mapped as `boolean`, and rejects any other value. (Not in v1.0.0; see [Boolean columns](#boolean-columns).)
 - Opens read-only repeatable-read transactions and honors connection timeouts and context cancellation.
 - Uses constant input-side working memory and retains at most 1,000 findings by default while reporting exact discrepancy counts.
 
@@ -145,7 +146,25 @@ go test -c -o /tmp/ikoguard-bench.test .
 
 Run `goreleaser check` and `goreleaser release --snapshot --clean` to validate the cross-platform release build locally without publishing. See [RELEASING.md](RELEASING.md).
 
-Configuration uses `version: 1`, `source`, `target`, `mappings`, and optional `rules`. Each mapping names source and target schema/table/key plus an explicit list of columns and comparison types (`string`, `decimal`, or `timestamp`). Rules use `type: record_count` with `expected_count`, or `type: monetary_total` with source/target decimal column names and `expected_total`. Unknown YAML fields and extra documents are rejected. See [examples/migration.yaml](examples/migration.yaml) for a complete config.
+Configuration uses `version: 1`, `source`, `target`, `mappings`, and optional `rules`. Each mapping names source and target schema/table/key plus an explicit list of columns and comparison types (`string`, `decimal`, `timestamp`, or `boolean`). Rules use `type: record_count` with `expected_count`, or `type: monetary_total` with source/target decimal column names and `expected_total`. Unknown YAML fields and extra documents are rejected. See [examples/migration.yaml](examples/migration.yaml) for a complete config.
+
+### Boolean columns
+
+The `boolean` type is available on `main` and is not part of v1.0.0, which rejects it as an unsupported kind. The current example configs use it, so run them with a build from source.
+
+MySQL `BOOL` is `TINYINT(1)` and reads back as `1` or `0`, while PostgreSQL `boolean` reads back as `true` or `false`. Map the pair explicitly to compare by meaning:
+
+```yaml
+columns:
+  - {source: is_active, target: active, type: boolean}
+```
+
+| Side | Read as true | Read as false | Anything else |
+| --- | --- | --- | --- |
+| MySQL | `1` | `0` | Rejected |
+| PostgreSQL | `true` | `false` | Rejected |
+
+NULL equals only NULL; it never equals `false`. MySQL `TINYINT(1)` can hold other integers such as `2` or `-1`. Those values, and encodings such as `Y`/`N` or MySQL `BIT(1)`, stop verification with exit code 2. The error names the side but not the column, key, or value. Boolean semantics are never inferred: a column mapped as `string` still compares `1` and `true` as different text. The check applies to the value read, not the declared column type.
 
 Compose uses synthetic fixtures and temporary container filesystems. The credentials above are only for local tests.
 
@@ -176,7 +195,7 @@ func main() {
 }
 ```
 
-`Stream` implementations must emit non-empty keys in ascending order and return end-of-stream as `(zero, false, nil)`. Set `NumericKey` for integer keys. Values use an explicit `ValueKind`; decimal columns compare as exact base-ten numbers, timestamps must use RFC3339Nano, and strings compare exactly. `CompareWithOptions` caps retained findings; zero selects the default limit of 1,000. `SliceStream` is convenient for examples and tests; its input is fully resident in memory.
+`Stream` implementations must emit non-empty keys in ascending order and return end-of-stream as `(zero, false, nil)`. Set `NumericKey` for integer keys. Values use an explicit `ValueKind`; decimal columns compare as exact base-ten numbers, timestamps must use RFC3339Nano, booleans must be the text `true` or `false` (use `ikoguard.Boolean`), and strings compare exactly. `CompareWithOptions` caps retained findings; zero selects the default limit of 1,000. `SliceStream` is convenient for examples and tests; its input is fully resident in memory.
 
 ## Snapshot and safety limits
 

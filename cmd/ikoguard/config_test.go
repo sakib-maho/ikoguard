@@ -92,3 +92,24 @@ func TestVerificationPlanRequiresCredentialsOnlyForVerify(t *testing.T) {
 		t.Fatal("verificationPlan accepted missing credentials")
 	}
 }
+
+func TestConfigBooleanColumnType(t *testing.T) {
+	base, err := os.ReadFile("../../examples/migration.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const column = "{source: state, target: status, type: string}"
+	if !strings.Contains(string(base), column) {
+		t.Fatal("example no longer contains the column this test replaces")
+	}
+	for kind, valid := range map[string]bool{"boolean": true, "bool": false, "Boolean": false} {
+		data := strings.Replace(string(base), column, "{source: state, target: status, type: "+kind+"}", 1)
+		if _, err := parseConfig([]byte(data)); (err == nil) != valid {
+			t.Errorf("type %q: error = %v, want valid %v", kind, err, valid)
+		}
+	}
+	total := strings.Replace(string(base), "{source: amount, target: total, type: decimal}", "{source: amount, target: total, type: boolean}", 1)
+	if _, err := parseConfig([]byte(total)); err == nil || !strings.Contains(err.Error(), "decimal columns") {
+		t.Errorf("monetary total over boolean column: error = %v", err)
+	}
+}

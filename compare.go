@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"regexp"
 	"slices"
+	"strconv"
 	"time"
 )
 
@@ -25,6 +26,7 @@ const (
 	StringValue    ValueKind = "string"
 	DecimalValue   ValueKind = "decimal"
 	TimestampValue ValueKind = "timestamp"
+	BooleanValue   ValueKind = "boolean"
 )
 
 // Value stores the textual representation returned by a database adapter.
@@ -43,6 +45,9 @@ func Decimal(text string) Value { return Value{Kind: DecimalValue, Text: text} }
 
 // Timestamp creates a non-NULL timestamp value in RFC3339Nano form.
 func Timestamp(text string) Value { return Value{Kind: TimestampValue, Text: text} }
+
+// Boolean creates a non-NULL boolean value.
+func Boolean(value bool) Value { return Value{Kind: BooleanValue, Text: strconv.FormatBool(value)} }
 
 // NullValue creates an explicit SQL NULL value for the given mapped kind.
 func NullValue(kind ValueKind) Value { return Value{Kind: kind, Null: true} }
@@ -348,7 +353,7 @@ func compareKeys(a, b Record) (int, error) {
 
 func validateValues(values []Value) error {
 	for _, value := range values {
-		if value.Kind != StringValue && value.Kind != DecimalValue && value.Kind != TimestampValue {
+		if value.Kind != StringValue && value.Kind != DecimalValue && value.Kind != TimestampValue && value.Kind != BooleanValue {
 			return fmt.Errorf("unsupported value kind %q", value.Kind)
 		}
 		if value.Null {
@@ -358,6 +363,9 @@ func validateValues(values []Value) error {
 			if _, err := decimalRat(value.Text); err != nil {
 				return err
 			}
+		}
+		if value.Kind == BooleanValue && value.Text != "true" && value.Text != "false" {
+			return errors.New("boolean must be canonical true or false")
 		}
 		if value.Kind == TimestampValue {
 			if _, err := parseCanonicalTimestamp(value.Text); err != nil {

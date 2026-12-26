@@ -219,3 +219,41 @@ func (s *generatedStream) Next(ctx context.Context) (Record, bool, error) {
 	s.index++
 	return item, true, nil
 }
+
+func TestCompareBooleansAndNulls(t *testing.T) {
+	null := NullValue(BooleanValue)
+	tests := []struct {
+		name           string
+		source, target Value
+		equal          bool
+	}{
+		{"true equals true", Boolean(true), Boolean(true), true},
+		{"false equals false", Boolean(false), Boolean(false), true},
+		{"true differs from false", Boolean(true), Boolean(false), false},
+		{"NULL equals NULL", null, null, true},
+		{"NULL differs from false", null, Boolean(false), false},
+		{"NULL differs from true", Boolean(true), null, false},
+		{"string is not coerced", String("true"), Boolean(true), false},
+		{"decimal is not coerced", Decimal("1"), Boolean(true), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			report, err := Compare(context.Background(), stream(Record{Key: "1", Values: []Value{tt.source}}), stream(Record{Key: "1", Values: []Value{tt.target}}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if report.Equal() != tt.equal {
+				t.Fatalf("equal = %v, want %v", report.Equal(), tt.equal)
+			}
+		})
+	}
+}
+
+func TestCompareRejectsNonCanonicalBooleans(t *testing.T) {
+	for _, text := range []string{"", "1", "0", "t", "f", "TRUE", "False", " true", "true ", "yes", "2"} {
+		record := Record{Key: "1", Values: []Value{{Kind: BooleanValue, Text: text}}}
+		if _, err := Compare(context.Background(), stream(record), stream(record)); !errors.Is(err, ErrInvalidRecord) {
+			t.Errorf("text %q: error = %v, want ErrInvalidRecord", text, err)
+		}
+	}
+}

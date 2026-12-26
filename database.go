@@ -141,7 +141,7 @@ func validateDatabaseMapping(config DatabaseConfig) error {
 			return errors.New("column mappings must not repeat source or target columns")
 		}
 		sourceSeen[col.Source], targetSeen[col.Target] = true, true
-		if col.Kind != StringValue && col.Kind != DecimalValue && col.Kind != TimestampValue {
+		if col.Kind != StringValue && col.Kind != DecimalValue && col.Kind != TimestampValue && col.Kind != BooleanValue {
 			return fmt.Errorf("unsupported mapped column kind %q", col.Kind)
 		}
 	}
@@ -184,6 +184,7 @@ type databaseStream struct {
 	rows     *sql.Rows
 	tx       *sql.Tx
 	db       *sql.DB
+	dialect  Dialect
 	columns  []ColumnMapping
 	location *time.Location
 	done     bool
@@ -257,7 +258,7 @@ func openDatabaseStream(ctx context.Context, dialect Dialect, dsn, schema, table
 		}
 		return nil, errors.Join(queryErr, cleanupOpenDatabase(db, tx))
 	}
-	return &databaseStream{rows: rows, tx: tx, db: db, columns: mappings, location: location}, nil
+	return &databaseStream{rows: rows, tx: tx, db: db, dialect: dialect, columns: mappings, location: location}, nil
 }
 
 func verifyNumericPrimaryKey(ctx context.Context, tx *sql.Tx, dialect Dialect, schema, table, key string) (result error) {
@@ -390,6 +391,13 @@ func (s *databaseStream) Next(ctx context.Context) (Record, bool, error) {
 				}
 				text = canonical
 			}
+			if mapping.Kind == BooleanValue {
+				canonical, err := normalizeBoolean(s.dialect, text)
+				if err != nil {
+					return Record{}, false, fmt.Errorf("%w: invalid mapped boolean", ErrInvalidRecord)
+				}
+				text = canonical
+			}
 			cell.Text = text
 		}
 		record.Values[i] = cell
@@ -460,4 +468,17 @@ func normalizeTimestamp(input string, location *time.Location) (string, error) {
 		}
 	}
 	return "", errors.New("unsupported timestamp text")
+}
+
+// normalizeBoolean accepts only the text each dialect produces for a boolean:
+// 1/0 for MySQL and true/false for PostgreSQL. The input is never included in
+// the error.
+func normalizeBoolean(dialect Dialect, input string) (string, error) {
+	switch {
+	case dialect == MySQL && input == "1", dialect == PostgreSQL && input == "true":
+		return "true", nil
+	case dialect == MySQL && input == "0", dialect == PostgreSQL && input == "false":
+		return "false", nil
+	}
+	return "", errors.New("unsupported boolean text")
 }
