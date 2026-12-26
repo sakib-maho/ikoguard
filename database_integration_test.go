@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -225,5 +226,86 @@ func TestDatabaseIntegrationRequiresNumericPrimaryKey(t *testing.T) {
 	config := integrationConfig("customers", "customers", "state", "id", ColumnMapping{"full_name", "display_name", StringValue})
 	if _, err := CompareDatabases(context.Background(), config, CompareOptions{}); !errors.Is(err, ErrUnsupportedPrimaryKey) {
 		t.Fatalf("error = %v, want ErrUnsupportedPrimaryKey", err)
+	}
+}
+
+func reverseDirection(config DatabaseConfig) DatabaseConfig {
+	config.SourceDialect, config.TargetDialect = config.TargetDialect, config.SourceDialect
+	config.SourceDSN, config.TargetDSN = config.TargetDSN, config.SourceDSN
+	m := config.Mapping
+	config.Mapping = DatabaseMapping{SourceSchema: m.TargetSchema, SourceTable: m.TargetTable, SourceKey: m.TargetKey, TargetSchema: m.SourceSchema, TargetTable: m.SourceTable, TargetKey: m.SourceKey}
+	for _, column := range m.Columns {
+		config.Mapping.Columns = append(config.Mapping.Columns, ColumnMapping{column.Target, column.Source, column.Kind})
+	}
+	return config
+}
+
+func TestDatabaseIntegrationBooleanEquality(t *testing.T) {
+	requireIntegrationDBs(t)
+	config := integrationConfig("customer_flags", "customer_flags", "customer_id", "id", ColumnMapping{"is_active", "active", BooleanValue}, ColumnMapping{"email_opt_in", "accepts_email", BooleanValue})
+	for name, config := range map[string]DatabaseConfig{"MySQL to PostgreSQL": config, "PostgreSQL to MySQL": reverseDirection(config)} {
+		t.Run(name, func(t *testing.T) {
+			report, err := CompareDatabases(context.Background(), config, CompareOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !report.Equal() {
+				t.Fatalf("report = %#v", report)
+			}
+		})
+	}
+}
+
+func TestDatabaseIntegrationBooleanDifferencesPreserveNull(t *testing.T) {
+	requireIntegrationDBs(t)
+	config := integrationConfig("flag_delta", "flag_delta", "flag_id", "id", ColumnMapping{"enabled", "enabled", BooleanValue})
+	report, err := CompareDatabases(context.Background(), config, CompareOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	null := NullValue(BooleanValue)
+	want := []Finding{
+		{Kind: Changed, Key: "2", SourceValues: []Value{Boolean(true)}, TargetValues: []Value{Boolean(false)}},
+		{Kind: Changed, Key: "3", SourceValues: []Value{null}, TargetValues: []Value{Boolean(false)}},
+		{Kind: Changed, Key: "4", SourceValues: []Value{Boolean(false)}, TargetValues: []Value{null}},
+	}
+	if !reflect.DeepEqual(report.Findings, want) || report.Counts.Total != 3 {
+		t.Fatalf("report = %#v, want findings %#v", report, want)
+	}
+}
+
+func TestDatabaseIntegrationRejectsUnsupportedBooleans(t *testing.T) {
+	requireIntegrationDBs(t)
+	tests := []struct {
+		name   string
+		config DatabaseConfig
+		side   string
+	}{
+		{"MySQL TINYINT(1) holding 2", integrationConfig("flag_invalid", "flag_invalid", "flag_id", "id", ColumnMapping{"tiny_flag", "enabled", BooleanValue}), "source"},
+		{"MySQL BIT(1)", integrationConfig("flag_invalid", "flag_invalid", "flag_id", "id", ColumnMapping{"bit_flag", "enabled", BooleanValue}), "source"},
+		{"PostgreSQL integer 1", integrationConfig("customer_flags", "flag_invalid", "customer_id", "id", ColumnMapping{"is_active", "int_flag", BooleanValue}), "target"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := CompareDatabases(context.Background(), tt.config, CompareOptions{})
+			if !errors.Is(err, ErrInvalidRecord) {
+				t.Fatalf("error = %v, want ErrInvalidRecord", err)
+			}
+			if want := "read " + tt.side + " stream: invalid record: invalid mapped boolean"; err.Error() != want {
+				t.Fatalf("error = %q, want fixed message %q", err, want)
+			}
+		})
+	}
+}
+
+func TestDatabaseIntegrationStringMappingDoesNotInferBoolean(t *testing.T) {
+	requireIntegrationDBs(t)
+	config := integrationConfig("customer_flags", "customer_flags", "customer_id", "id", ColumnMapping{"is_active", "active", StringValue})
+	report, err := CompareDatabases(context.Background(), config, CompareOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Counts.Changed != 3 || report.Findings[0].SourceValues[0].Text != "1" || report.Findings[0].TargetValues[0].Text != "true" {
+		t.Fatalf("string semantics changed: %#v", report)
 	}
 }

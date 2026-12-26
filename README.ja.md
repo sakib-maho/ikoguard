@@ -22,9 +22,10 @@ IkoGuardは、システム移行後のデータが技術面と業務面の整合
 - 合成ストリーム、または対応付けたMySQL/PostgreSQLのテーブルをキー昇順で比較します。
 - 欠落、想定外、変更、重複したキーを検出します。
 - テーブルごとに1つの整数型主キーを指定します。データベース間でも数値としてキーを並べます。
-- テーブル名と列名を明示的に対応付け、文字列、厳密な10進数、タイムスタンプの比較方式を指定します。
+- テーブル名と列名を明示的に対応付け、文字列、厳密な10進数、タイムスタンプ、真偽値の比較方式を指定します。
 - SQLのNULLを値として区別します。日本語を含む文字列はUnicode正規化を行わず、完全一致で比較します。
 - タイムスタンプは時刻として比較します。オフセット付きの値はその意味を保ち、タイムゾーンのない値は接続ごとに指定したIANAタイムゾーン（既定値UTC）で解釈します。
+- `boolean`として対応付けた列では、MySQLの`1`/`0`とPostgreSQLの`true`/`false`を同じ意味の値として比較し、それ以外の値は拒否します（[真偽値の列](#真偽値の列)を参照）。
 - 読み取り専用のRepeatable Readトランザクションを使い、接続タイムアウトとコンテキストキャンセルを扱います。
 - 入力処理では各ストリームの現在レコードのみを保持します。既定では差分詳細を最大1,000件保持し、差分の総数は全件分を数えます。
 
@@ -32,16 +33,16 @@ Phase 3では、厳格なYAML設定検証、複数テーブルの対応付け、
 
 ## CLIのインストールと利用
 
-Go 1.25以降を使ってv1.0.0をインストールできます。
+Go 1.25以降を使ってv1.1.0をインストールできます。
 
 ```sh
-go install github.com/sakib-maho/ikoguard/cmd/ikoguard@v1.0.0
+go install github.com/sakib-maho/ikoguard/cmd/ikoguard@v1.1.0
 ikoguard version
 ```
 
 `GOBIN`を設定していない場合、バイナリは`$(go env GOPATH)/bin`に配置されます。このディレクトリを`PATH`に含めてください。
 
-Linux、macOS、Windowsのamd64およびarm64向けビルド済みアーカイブは、[v1.0.0のリリースページ](https://github.com/sakib-maho/ikoguard/releases/tag/v1.0.0)から入手できます。ダウンロード後は、同じページにある`checksums.txt`（SHA-256）で検証してください。アーカイブにはMITライセンスと依存ライセンス通知を含みます。
+Linux、macOS、Windowsのamd64およびarm64向けビルド済みアーカイブは、[v1.1.0のリリースページ](https://github.com/sakib-maho/ikoguard/releases/tag/v1.1.0)から入手できます。ダウンロード後は、同じページにある`checksums.txt`（SHA-256）で検証してください。アーカイブにはMITライセンスと依存ライセンス通知を含みます。
 
 ソースからビルドする場合:
 
@@ -145,7 +146,25 @@ go test -c -o /tmp/ikoguard-bench.test .
 
 公開せずにリリース設定とクロスプラットフォームビルドを確認するには、`goreleaser check`と`goreleaser release --snapshot --clean`を実行します。手順は[RELEASING.md](RELEASING.md)を参照してください。
 
-設定は`version: 1`、`source`、`target`、`mappings`、任意の`rules`で構成します。各マッピングには移行元・移行先のスキーマ、テーブル、キーと、比較方式（`string`、`decimal`、`timestamp`）を明示した列対応を記載します。ルールは`record_count`と`expected_count`、または`monetary_total`と移行元・移行先の10進数列および`expected_total`を指定します。未知のYAML項目や複数ドキュメントは拒否します。全項目の例は[examples/migration.yaml](examples/migration.yaml)を参照してください。
+設定は`version: 1`、`source`、`target`、`mappings`、任意の`rules`で構成します。各マッピングには移行元・移行先のスキーマ、テーブル、キーと、比較方式（`string`、`decimal`、`timestamp`、`boolean`）を明示した列対応を記載します。ルールは`record_count`と`expected_count`、または`monetary_total`と移行元・移行先の10進数列および`expected_total`を指定します。未知のYAML項目や複数ドキュメントは拒否します。全項目の例は[examples/migration.yaml](examples/migration.yaml)を参照してください。
+
+### 真偽値の列
+
+`boolean`にはv1.1.0以降が必要です。設定例は`boolean`を使っているため、v1.0.0ではエラーになります。
+
+MySQLの`BOOL`は`TINYINT(1)`であり、`1`または`0`として読み取られます。PostgreSQLの`boolean`は`true`または`false`として読み取られます。意味で比較するには、列の対応を明示します。
+
+```yaml
+columns:
+  - {source: is_active, target: active, type: boolean}
+```
+
+| 接続先 | 真として扱う値 | 偽として扱う値 | その他の値 |
+| --- | --- | --- | --- |
+| MySQL | `1` | `0` | 拒否 |
+| PostgreSQL | `true` | `false` | 拒否 |
+
+NULLはNULLとだけ一致し、`false`とは一致しません。MySQLの`TINYINT(1)`には`2`や`-1`などの整数も格納できます。こうした値や、`Y`/`N`、`t`/`f`、MySQLの`BIT(1)`、PostgreSQLの整数型フラグなどの表現を読み取った場合は、終了コード2で検証を中止します。エラーには移行元・移行先のどちらで発生したかを示しますが、列名、キー、値は含めません。真偽値としての比較を自動的に推測することはなく、`string`で対応付けた列では`1`と`true`を異なる文字列として扱います。判定の対象は読み取った値であり、列の宣言型ではありません。そのため、受け付け可能な値だけを含む文字列型の列も、`boolean`として対応付ければ比較できます。
 
 Composeのデータは合成データのみで、コンテナ内の一時ファイルシステムに保存します。接続情報はローカルテスト専用です。
 
@@ -176,7 +195,7 @@ func main() {
 }
 ```
 
-`Stream`の実装は、空でないキーを昇順で返し、終端では`(zero, false, nil)`を返してください。整数キーでは`NumericKey`を指定します。各値には明示的な`ValueKind`を設定します。10進数は浮動小数点を使わず比較し、タイムスタンプはRFC3339Nanoで指定します。文字列は完全一致で比較します。`CompareWithOptions`で保持する差分数を制限できます。0を指定した場合の既定値は1,000件です。`SliceStream`は例やテスト向けであり、入力全体をメモリ上に保持します。
+`Stream`の実装は、空でないキーを昇順で返し、終端では`(zero, false, nil)`を返してください。整数キーでは`NumericKey`を指定します。各値には明示的な`ValueKind`を設定します。10進数は浮動小数点を使わず比較し、タイムスタンプはRFC3339Nano、真偽値は`true`または`false`の文字列で指定します（`ikoguard.Boolean`を利用できます）。文字列は完全一致で比較します。`CompareWithOptions`で保持する差分数を制限できます。0を指定した場合の既定値は1,000件です。`SliceStream`は例やテスト向けであり、入力全体をメモリ上に保持します。
 
 ## スナップショットと制約
 

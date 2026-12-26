@@ -50,9 +50,32 @@ CREATE TABLE payment_delta (
 );
 INSERT INTO payment_delta VALUES (9001, 0.10000000);
 
+CREATE TABLE customer_flags (
+  customer_id BIGINT PRIMARY KEY,
+  is_active TINYINT(1) NOT NULL,
+  email_opt_in TINYINT(1) NULL
+);
+INSERT INTO customer_flags VALUES (1, 1, NULL), (2, 1, 0), (3, 0, 1);
+
+CREATE TABLE flag_delta (
+  flag_id BIGINT PRIMARY KEY,
+  enabled TINYINT(1) NULL
+);
+INSERT INTO flag_delta VALUES (1, 1), (2, 1), (3, NULL), (4, 0), (5, NULL);
+
+CREATE TABLE flag_invalid (
+  flag_id BIGINT PRIMARY KEY,
+  tiny_flag TINYINT(1) NOT NULL,
+  bit_flag BIT(1) NOT NULL
+);
+INSERT INTO flag_invalid VALUES (1, 2, b'1');
+
 CREATE USER 'ikoguard_reader'@'%' IDENTIFIED BY 'ikoguard-readonly-test';
 GRANT SELECT ON legacy.customers TO 'ikoguard_reader'@'%';
 GRANT SELECT ON legacy.subscriptions TO 'ikoguard_reader'@'%';
 GRANT SELECT ON legacy.payments TO 'ikoguard_reader'@'%';
 GRANT SELECT ON legacy.customer_delta TO 'ikoguard_reader'@'%';
 GRANT SELECT ON legacy.payment_delta TO 'ikoguard_reader'@'%';
+GRANT SELECT ON legacy.customer_flags TO 'ikoguard_reader'@'%';
+GRANT SELECT ON legacy.flag_delta TO 'ikoguard_reader'@'%';
+GRANT SELECT ON legacy.flag_invalid TO 'ikoguard_reader'@'%';

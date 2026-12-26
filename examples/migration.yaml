@@ -1,3 +1,4 @@
+# Requires IkoGuard v1.1.0 or later (uses the boolean column type).
 version: 1
 connection_timeout: 5s
 max_findings: 100
@@ -35,6 +36,13 @@ mappings:
       - {source: currency, target: currency_code, type: string}
       - {source: paid_at, target: occurred_at, type: timestamp}
       - {source: memo, target: description, type: string}
+  - name: customer_flags
+    source: {schema: legacy, table: customer_flags, key: customer_id}
+    target: {schema: modern, table: customer_flags, key: id}
+    columns:
+      # MySQL TINYINT(1) 1/0 against PostgreSQL true/false. NULL stays distinct.
+      - {source: is_active, target: active, type: boolean}
+      - {source: email_opt_in, target: accepts_email, type: boolean}
 rules:
   - name: customer_count
     type: record_count

@@ -22,9 +22,10 @@ The intended users are engineers and teams responsible for database migrations, 
 - Compares synthetic streams or mapped MySQL/PostgreSQL table pairs in ascending key order.
 - Reports missing, unexpected, changed, and duplicate keys.
 - Requires one integer primary key per mapped table; keys are ordered numerically across engines.
-- Supports explicit source-to-target table and column mappings with string, exact decimal, and timestamp comparison kinds.
+- Supports explicit source-to-target table and column mappings with string, exact decimal, timestamp, and boolean comparison kinds.
 - Preserves SQL NULL as a distinct value. Strings, including Japanese text, are compared exactly without Unicode normalization.
 - Interprets timestamps as instants. Offset-bearing values retain their offset meaning; timezone-less values use the configured side-specific IANA timezone (UTC by default).
+- Compares MySQL `1`/`0` with PostgreSQL `true`/`false` in columns mapped as `boolean`, and rejects any other value. See [Boolean columns](#boolean-columns).
 - Opens read-only repeatable-read transactions and honors connection timeouts and context cancellation.
 - Uses constant input-side working memory and retains at most 1,000 findings by default while reporting exact discrepancy counts.
 
@@ -32,16 +33,16 @@ The Phase 3 CLI supports strict YAML validation, multiple table mappings, record
 
 ## Install and use the CLI
 
-Install v1.0.0 with Go 1.25 or later:
+Install v1.1.0 with Go 1.25 or later:
 
 ```sh
-go install github.com/sakib-maho/ikoguard/cmd/ikoguard@v1.0.0
+go install github.com/sakib-maho/ikoguard/cmd/ikoguard@v1.1.0
 ikoguard version
 ```
 
 `go install` places the binary in `$(go env GOPATH)/bin` unless `GOBIN` is set; make sure that directory is on your `PATH`.
 
-Prebuilt archives for Linux, macOS, and Windows on amd64 and arm64 are on the [v1.0.0 release page](https://github.com/sakib-maho/ikoguard/releases/tag/v1.0.0). Verify downloads with the accompanying `checksums.txt` (SHA-256); archives include the MIT license and third-party license notices.
+Prebuilt archives for Linux, macOS, and Windows on amd64 and arm64 are on the [v1.1.0 release page](https://github.com/sakib-maho/ikoguard/releases/tag/v1.1.0). Verify downloads with the accompanying `checksums.txt` (SHA-256); archives include the MIT license and third-party license notices.
 
 To build from source:
 
@@ -145,7 +146,25 @@ go test -c -o /tmp/ikoguard-bench.test .
 
 Run `goreleaser check` and `goreleaser release --snapshot --clean` to validate the cross-platform release build locally without publishing. See [RELEASING.md](RELEASING.md).
 
-Configuration uses `version: 1`, `source`, `target`, `mappings`, and optional `rules`. Each mapping names source and target schema/table/key plus an explicit list of columns and comparison types (`string`, `decimal`, or `timestamp`). Rules use `type: record_count` with `expected_count`, or `type: monetary_total` with source/target decimal column names and `expected_total`. Unknown YAML fields and extra documents are rejected. See [examples/migration.yaml](examples/migration.yaml) for a complete config.
+Configuration uses `version: 1`, `source`, `target`, `mappings`, and optional `rules`. Each mapping names source and target schema/table/key plus an explicit list of columns and comparison types (`string`, `decimal`, `timestamp`, or `boolean`). Rules use `type: record_count` with `expected_count`, or `type: monetary_total` with source/target decimal column names and `expected_total`. Unknown YAML fields and extra documents are rejected. See [examples/migration.yaml](examples/migration.yaml) for a complete config.
+
+### Boolean columns
+
+The `boolean` type requires v1.1.0 or later. The example configs use it, so v1.0.0 rejects them.
+
+MySQL `BOOL` is `TINYINT(1)` and reads back as `1` or `0`, while PostgreSQL `boolean` reads back as `true` or `false`. Map the pair explicitly to compare by meaning:
+
+```yaml
+columns:
+  - {source: is_active, target: active, type: boolean}
+```
+
+| Side | Read as true | Read as false | Anything else |
+| --- | --- | --- | --- |
+| MySQL | `1` | `0` | Rejected |
+| PostgreSQL | `true` | `false` | Rejected |
+
+NULL equals only NULL; it never equals `false`. MySQL `TINYINT(1)` can hold other integers such as `2` or `-1`. Those values, and encodings such as `Y`/`N`, `t`/`f`, MySQL `BIT(1)`, or PostgreSQL integer flags, stop verification with exit code 2. The error names the side but not the column, key, or value. Boolean semantics are never inferred: a column mapped as `string` still compares `1` and `true` as different text. The check applies to the value read, not the declared column type, so a text column that holds only accepted values also passes when mapped as `boolean`.
 
 Compose uses synthetic fixtures and temporary container filesystems. The credentials above are only for local tests.
 
@@ -176,7 +195,7 @@ func main() {
 }
 ```
 
-`Stream` implementations must emit non-empty keys in ascending order and return end-of-stream as `(zero, false, nil)`. Set `NumericKey` for integer keys. Values use an explicit `ValueKind`; decimal columns compare as exact base-ten numbers, timestamps must use RFC3339Nano, and strings compare exactly. `CompareWithOptions` caps retained findings; zero selects the default limit of 1,000. `SliceStream` is convenient for examples and tests; its input is fully resident in memory.
+`Stream` implementations must emit non-empty keys in ascending order and return end-of-stream as `(zero, false, nil)`. Set `NumericKey` for integer keys. Values use an explicit `ValueKind`; decimal columns compare as exact base-ten numbers, timestamps must use RFC3339Nano, booleans must be the text `true` or `false` (use `ikoguard.Boolean`), and strings compare exactly. `CompareWithOptions` caps retained findings; zero selects the default limit of 1,000. `SliceStream` is convenient for examples and tests; its input is fully resident in memory.
 
 ## Snapshot and safety limits
 

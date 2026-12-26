@@ -49,8 +49,29 @@ CREATE TABLE payment_delta (
 );
 INSERT INTO payment_delta VALUES (9001, 0.10010000);
 
+CREATE TABLE customer_flags (
+  id BIGINT PRIMARY KEY,
+  active BOOLEAN NOT NULL,
+  accepts_email BOOLEAN NULL
+);
+INSERT INTO customer_flags VALUES (1, true, NULL), (2, true, false), (3, false, true);
+
+CREATE TABLE flag_delta (
+  id BIGINT PRIMARY KEY,
+  enabled BOOLEAN NULL
+);
+INSERT INTO flag_delta VALUES (1, true), (2, false), (3, false), (4, NULL), (5, NULL);
+
+CREATE TABLE flag_invalid (
+  id BIGINT PRIMARY KEY,
+  enabled BOOLEAN NOT NULL,
+  int_flag INTEGER NOT NULL
+);
+INSERT INTO flag_invalid VALUES (1, true, 1);
+
 CREATE ROLE ikoguard_reader LOGIN PASSWORD 'ikoguard-readonly-test';
 GRANT CONNECT ON DATABASE modern TO ikoguard_reader;
 GRANT USAGE ON SCHEMA modern TO ikoguard_reader;
 GRANT SELECT ON modern.customers, modern.subscriptions, modern.payments,
-  modern.customer_delta, modern.payment_delta TO ikoguard_reader;
+  modern.customer_delta, modern.payment_delta,
+  modern.customer_flags, modern.flag_delta, modern.flag_invalid TO ikoguard_reader;

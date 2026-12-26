@@ -21,7 +21,7 @@ golangci-lint run # v2.16.0
 go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 ```
 
-Run the four native Go fuzz targets with `go test -run '^$' -fuzz '^FuzzTargetName$' -fuzztime 30s ./...` (one target per command). For the one-million-record benchmarks and measured environment, use the commands in the benchmark section of [README.md](README.md).
+Run the five native Go fuzz targets with `go test -run '^$' -fuzz '^FuzzTargetName$' -fuzztime 30s ./...` (one target per command). For the one-million-record benchmarks and measured environment, use the commands in the benchmark section of [README.md](README.md).
 
 Run the real database tests with Docker Compose:
 

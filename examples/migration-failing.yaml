@@ -1,3 +1,4 @@
+# Requires IkoGuard v1.1.0 or later (uses the boolean column type).
 version: 1
 connection_timeout: 5s
 max_findings: 20
@@ -20,6 +21,11 @@ mappings:
     target: {schema: modern, table: payment_delta, key: id}
     columns:
       - {source: amount, target: total, type: decimal}
+  - name: flag_delta
+    source: {schema: legacy, table: flag_delta, key: flag_id}
+    target: {schema: modern, table: flag_delta, key: id}
+    columns:
+      - {source: enabled, target: enabled, type: boolean}
 rules:
   - name: customer_count
     type: record_count

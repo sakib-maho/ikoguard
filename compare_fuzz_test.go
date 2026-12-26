@@ -88,3 +88,38 @@ func numericKeyGreater(left, right string) bool {
 	rightInt, _ := new(big.Int).SetString(right, 10)
 	return leftInt.Cmp(rightInt) > 0
 }
+
+func FuzzBooleanNormalization(f *testing.F) {
+	for _, seed := range []string{"1", "0", "true", "false", "", "2", "-1", "TRUE", "t", " 1", "\x01"} {
+		f.Add(seed)
+	}
+	accepted := map[Dialect]map[string]bool{
+		MySQL:      {"1": true, "0": false},
+		PostgreSQL: {"true": true, "false": false},
+	}
+	f.Fuzz(func(t *testing.T, input string) {
+		for dialect, values := range accepted {
+			want, ok := values[input]
+			got, err := normalizeBoolean(dialect, input)
+			if !ok {
+				if err == nil || got != "" {
+					t.Fatalf("%s accepted unsupported boolean %q as %q", dialect, input, got)
+				}
+				if err.Error() != "unsupported boolean text" {
+					t.Fatalf("error is not the fixed message: %q", err)
+				}
+				continue
+			}
+			if err != nil {
+				t.Fatalf("%s rejected %q: %v", dialect, input, err)
+			}
+			value := Value{Kind: BooleanValue, Text: got}
+			if err := validateValues([]Value{value}); err != nil {
+				t.Fatalf("normalized value is not canonical: %v", err)
+			}
+			if !valuesEqual([]Value{value}, []Value{Boolean(want)}) || valuesEqual([]Value{value}, []Value{Boolean(!want)}) {
+				t.Fatalf("%s value %q compared incorrectly", dialect, input)
+			}
+		}
+	})
+}
